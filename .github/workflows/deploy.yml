@@ -145,10 +145,10 @@ jobs:
     if: needs.build.outputs.backend-changed == 'true'
     environment: production
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: deploy-bundle
-          path: bundle
+      # 只传源码（约 70KB），jar 在服务器上构建。
+      # 直接传 fat jar（26MB）走 runner → 国内服务器这条链路只有 ~15KB/s，
+      # 一次部署要 20 多分钟；传源码则是秒级，构建在服务器本地完成。
+      - uses: actions/checkout@v4
       - name: Check deploy key
         env:
           DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -165,21 +165,38 @@ jobs:
           printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Upload backend jar
+      - name: Pack backend sources
         run: |
-          scp -O -B -i ~/.ssh/deploy_key \
-            "bundle/backend/target/$BACKEND_JAR" \
-            "$DEPLOY_USER@$DEPLOY_HOST:/tmp/poker-backend-actions.jar"
-      - name: Swap jar and restart service
+          tar -czf /tmp/poker-backend-src.tgz -C backend src pom.xml
+          ls -la /tmp/poker-backend-src.tgz
+      - name: Upload backend sources
+        run: |
+          scp -O -B -i ~/.ssh/deploy_key /tmp/poker-backend-src.tgz \
+            "$DEPLOY_USER@$DEPLOY_HOST:/tmp/poker-backend-src.tgz"
+      - name: Build on server, swap jar and restart service
         run: |
           ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" bash -s <<'REMOTE'
           set -e
           JAR=/opt/poker-game/backend/target/poker-backend-1.0.0.jar
+          BUILD=/tmp/poker-backend-build
+          export JAVA_HOME=/usr/lib/jvm/java-17-alibaba-dragonwell-17.0.19.0.20.10-1.alnx4.x86_64
+          export PATH="$JAVA_HOME/bin:$PATH"
+          rm -rf "$BUILD"
+          mkdir -p "$BUILD"
+          tar -xzf /tmp/poker-backend-src.tgz -C "$BUILD"
+          cd "$BUILD"
+          # 离线构建：依赖已在服务器 ~/.m2 缓存里；缓存缺失时自动回退到联网构建
+          if ! mvn -o -B -q -DskipTests package; then
+            echo "OFFLINE_BUILD_FAILED, retrying online"
+            mvn -B -q -DskipTests package
+          fi
+          test -f target/poker-backend-1.0.0.jar
           BK=/opt/poker-game/backups/$(date +%Y%m%d-%H%M%S)-actions-backend
           mkdir -p "$BK"
           cp -a "$JAR" "$BK/"
-          mv /tmp/poker-backend-actions.jar "$JAR"
+          cp -a target/poker-backend-1.0.0.jar "$JAR"
           systemctl restart poker-game
+          rm -rf "$BUILD" /tmp/poker-backend-src.tgz
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:18080/actuator/health | grep -q '"UP"'; then
               echo BACKEND_DEPLOY_OK
