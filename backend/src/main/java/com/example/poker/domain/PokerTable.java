@@ -159,7 +159,29 @@ public final class PokerTable {
             if (player.chips() > 0) player.cashOut(player.chips());
         }
         players.removeAll(departed);
+        handOverOwner(departed);
         return departed;
+    }
+
+    /**
+     * 创建人离桌（主动点离开、被管理员删号等）后，把创建人交给 TA 座位顺时针方向的下一位真人，
+     * 没有更靠后的座位就绕回最小座位。AI 不接手（TA 开不了局也发起不了试算）；
+     * 桌上只剩 AI 时没有真人可当，创建人清空。
+     */
+    private void handOverOwner(List<PlayerState> departed) {
+        PlayerState previous = departed.stream().filter(player -> player.id().equals(ownerPlayerId))
+                .findFirst().orElse(null);
+        if (previous == null) return;
+        List<PlayerState> humans = players.stream().filter(player -> !player.ai()).toList();
+        if (humans.isEmpty()) {
+            ownerPlayerId = null;
+            return;
+        }
+        PlayerState successor = humans.stream().filter(player -> player.seat() > previous.seat())
+                .findFirst()
+                .orElse(humans.stream().min(Comparator.comparingInt(PlayerState::seat)).orElseThrow());
+        ownerPlayerId = successor.id();
+        message = previous.nickname() + " 离开了牌桌，" + successor.nickname() + " 成为新的牌桌创建人";
     }
 
     /**

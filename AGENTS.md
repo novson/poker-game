@@ -643,6 +643,10 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 
 - 创建人 = 第一个入座的人（`PokerTable.ownerPlayerId`），下发为 `TableView.isOwner`。
   `canSettle()`（本局试算权限）复用的就是同一个归属，别再另写一份判定。
+- **创建人离桌自动移交**：`removeLeavingPlayers()` 移除玩家后调 `handOverOwner()`。创建人走了（主动离开、
+  管理员删号都走 `requestLeave` → 这里），交给 TA 座位顺时针的下一位真人（绕回最小座位），AI 不接手；
+  桌上只剩 AI 时 `ownerPlayerId` 置 null（随后 `finishUpdate` 会关掉这张桌）。牌桌 `message` 会提示
+  「X 离开了牌桌，Y 成为新的牌桌创建人」，新创建人的 `isOwner/canSettle` 随下一次状态拉取生效。
 - 公开桌的非创建人在状态栏看到「等待房主开始下一局」，没有按钮也不会有倒计时。
 - 公开桌的比牌摊牌与可主动亮牌场景共用同一时间线；`canShowCards` 只控制亮牌按钮，不影响下一局计时。
 - 倒计时可用「取消倒计时」中止（公开桌在后 5 秒按钮出现时才能取消）；10 秒自动开始**不弹补码确认**（同私人桌的自动逻辑）。

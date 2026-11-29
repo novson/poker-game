@@ -50,6 +50,48 @@ class PokerTableLifecycleTest {
     }
 
     @Test
+    void handsTheOwnerRoleToTheNextSeatedHumanWhenTheOwnerLeaves() {
+        PlayerState alice = table.join("Alice");
+        PlayerState bob = table.join("Bob");
+        PlayerState carol = table.join("Carol");
+        assertThat(table.isOwner(alice.id())).isTrue();
+
+        // 非创建人离桌：创建人不变
+        table.requestLeave(bob.id(), bob.reconnectToken());
+        table.removeLeavingPlayers();
+        assertThat(table.ownerPlayerId()).isEqualTo(alice.id());
+
+        // 创建人离桌：顺时针下一位真人（按座位）接手
+        table.requestLeave(alice.id(), alice.reconnectToken());
+        table.removeLeavingPlayers();
+        assertThat(table.ownerPlayerId()).isEqualTo(carol.id());
+        assertThat(table.canSettle(carol.id())).isTrue();
+        table.setSettlementOpen(carol.id(), true);
+    }
+
+    @Test
+    void skipsAiWhenHandingOverTheOwnerRoleAndClearsItWhenNobodyIsLeft() {
+        // 私人桌才能加 AI
+        PokerTable room = new PokerTable(UUID.randomUUID(), "AI 桌", 3, 1_000, 10, 1_000, 1_000, 10, 20, true);
+        PlayerState alice = room.join("Alice");
+        PlayerState ai = room.joinAi("机器人");
+        PlayerState bob = room.join("Bob");
+        assertThat(room.isOwner(alice.id())).isTrue();
+        assertThat(ai.seat()).isEqualTo(1);
+
+        // AI 正好坐在创建人的下一位：必须跳过，交给再下一位的真人 Bob
+        room.requestLeave(alice.id(), alice.reconnectToken());
+        room.removeLeavingPlayers();
+        assertThat(room.ownerPlayerId()).isEqualTo(bob.id());
+        assertThat(room.isOwner(ai.id())).isFalse();
+
+        // 最后一个真人也走了：只剩 AI，创建人清空
+        room.requestLeave(bob.id(), bob.reconnectToken());
+        room.removeLeavingPlayers();
+        assertThat(room.ownerPlayerId()).isNull();
+    }
+
+    @Test
     void keepsAQueuedAllInPlayerEligibleUntilSettlementAndReusesTheirSeat() {
         PlayerState alice = table.join("Alice");
         PlayerState bob = table.join("Bob");
