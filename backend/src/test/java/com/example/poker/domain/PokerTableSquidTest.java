@@ -212,7 +212,9 @@ class PokerTableSquidTest {
         foldToWinner(table, bob);
         assertThat(table.squidPenaltyPending()).isTrue();
 
-        // 补码后结清赔付
+        // 比赛筹码已经赔光，欠款挂着：从钱包追加带入 → 补码 → 结清赔付
+        assertThat(alice.walletChips()).isEqualTo(49_800);
+        table.rebuy(alice.id(), 2_000);
         table.topUp(alice.id(), 2_000);
         table.settleSquidPenalty(alice.id());
 
@@ -463,6 +465,7 @@ class PokerTableSquidTest {
         foldToWinner(table, bob);
         assertThat(table.squidPenaltyPending()).isTrue();
 
+        table.rebuy(alice.id(), 2_000);
         table.topUp(alice.id(), 2_000);
         String messageBefore = table.message();
         table.settleSquidPenalty(alice.id());
@@ -519,20 +522,22 @@ class PokerTableSquidTest {
     }
 
     @Test
-    void departingSquidDebtorSettlesFromStackAndReserveBeforeLeaving() {
-        // 罚金 10 BB = 200，Bob 判鱿鱼后桌上只有约 180，欠款必须动用备用筹码在离桌前结掉
+    void departingSquidDebtorSettlesFromStackReserveAndWalletBeforeLeaving() {
+        // 罚金 10 BB = 200。Bob 比赛带入只带 200（上桌 200、备用 0），钱包里还有 800：
+        // 被判鱿鱼时桌上约 180 全赔掉还欠 20，离桌前必须把钱包也拿出来结清
         PokerTable table = new PokerTable(UUID.randomUUID(), "鱿鱼桌", 2, 1_000, 10, 200, 1_000,
                 10, 20, true, true, 1, 10);
         PlayerState alice = table.join("Alice");
-        PlayerState bob = table.join("Bob");
+        PlayerState bob = table.join("Bob", 200);
         table.start(alice.id());
         foldToWinner(table, alice);
         assertThat(table.squidPenaltyPending()).isTrue();
+        assertThat(table.squidDebt(bob.id())).isEqualTo(20);
 
         bob.requestLeave();
         table.removeLeavingPlayers();
 
-        // Bob 离桌前用桌上 + 备用筹码付清 200 罚金，余下 780 带走
+        // Bob 离桌前用桌上 + 钱包付清 200 罚金，余下 780 带走
         assertThat(bob.totalChips()).isEqualTo(780);
         assertThat(alice.chips()).isEqualTo(420);
         assertThat(table.squidPenaltyPending()).isFalse();
@@ -541,6 +546,32 @@ class PokerTableSquidTest {
         assertThatThrownBy(() -> table.start(alice.id()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("至少需要两名");
+    }
+
+    @Test
+    void waivesAHumansDebtOnlyWhenBothTheSessionStackAndTheWalletAreEmpty() {
+        // 罚金 10 BB = 200，整份额度只有 200（钱包 0）→ 赔光后剩下的是永远收不回来的账
+        PokerTable broke = new PokerTable(UUID.randomUUID(), "鱿鱼桌", 2, 200, 10, 200, 200,
+                10, 20, true, true, 1, 10);
+        PlayerState alice = broke.join("Alice");
+        PlayerState bob = broke.join("Bob");
+        broke.start(alice.id());
+        foldToWinner(broke, alice);
+
+        assertThat(broke.squidDebt(bob.id())).isZero();
+        assertThat(broke.squidPenaltyPending()).isFalse();
+        assertThat(broke.message()).contains("免除");
+        assertThat(bob.goldChips()).isZero();
+
+        // 同样的局面但钱包里还有钱：欠款要挂着等 TA 追加带入，不能免除
+        PokerTable rich = new PokerTable(UUID.randomUUID(), "鱿鱼桌", 2, 1_000, 10, 200, 1_000,
+                10, 20, true, true, 1, 10);
+        PlayerState carol = rich.join("Alice");
+        rich.join("Bob", 200);
+        rich.start(carol.id());
+        foldToWinner(rich, carol);
+        assertThat(rich.squidPenaltyPending()).isTrue();
+        assertThat(rich.message()).doesNotContain("免除");
     }
 
     private static Card card(Rank rank, Suit suit) {

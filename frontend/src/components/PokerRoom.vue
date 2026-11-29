@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PlayingCard from './PlayingCard.vue'
 import { createPokerAudio, readAudioPreferences, saveAudioPreferences, VOICE_EMOTES } from '../services/audio'
-import { canTopUpAmount, suggestedTopUp, topUpToMax } from '../services/chips'
+import { canTopUpAmount, canRebuyAmount, suggestedTopUp, suggestedRebuy, topUpToMax } from '../services/chips'
 import { callAmount as getCallAmount, canAllIn, canAutoStartNextHand, canStart as getCanStart,
   minimumRaiseTo, playersNeedingTopUp, quickRaiseTo, shouldAutoOpenTopUp, showdownHoldRemaining,
   squidPenaltyPrompt, squidPenaltyPending, topUpWaitPrompt, validRaise } from '../services/rules'
@@ -20,7 +20,7 @@ const props = defineProps({
   refreshing: Boolean,
   emoteEvent: Object
 })
-const emit = defineEmits(['action', 'chips', 'start', 'emote', 'leave', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
+const emit = defineEmits(['action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
 const leavePanelOpen = ref(false)
 // 非创建人可以关掉自己眼前的试算面板，但服务端状态不变，刷新后仍会看到
 const settlementDismissed = ref(false)
@@ -31,6 +31,8 @@ const savedAudio = readAudioPreferences()
 const pokerAudio = createPokerAudio()
 const raiseTo = ref(40)
 const chipAmount = ref(100)
+const rebuyAmount = ref(0)
+const rebuyEdited = ref(false)
 const autoNext = ref(localStorage.getItem('poker.autoNext') !== 'false')
 const autoCountdown = ref(0)
 const strategyExpanded = ref(false)
@@ -93,6 +95,9 @@ const canCashOut = computed(() => {
   return transferAmount.value > 0 && remaining >= 0
     && (remaining === 0 || remaining >= props.table.minBuyIn)
 })
+// 追加带入：钱包里还有金币、且填的金额在 (0, 钱包] 之间
+const walletChips = computed(() => Number(me.value?.walletChips) || 0)
+const canRebuy = computed(() => canRebuyAmount(me.value, rebuyAmount.value))
 const autoNextEligible = computed(() => canAutoStartNextHand(props.table, me.value, actionNow.value))
 // 别人都弃牌获胜时底牌默认不公开，赢家可以自己决定亮出来
 const canShowCards = computed(() => Boolean(props.table.canShowCards))
@@ -263,6 +268,16 @@ watch([
   const suggestion = suggestedTopUp(props.table, me.value)
   if (suggestion > 0) chipAmount.value = suggestion
 }, { immediate: true })
+// 追加带入金额：没改过时跟着服务端状态刷新建议值；改过就尊重用户填的数
+const rebuySuggestion = computed(() => suggestedRebuy(props.table, me.value))
+watch(rebuySuggestion, (value) => {
+  if (!rebuyEdited.value) rebuyAmount.value = value
+}, { immediate: true })
+function submitRebuy() {
+  if (!canRebuy.value) return
+  rebuyEdited.value = false
+  emit('rebuy', Number(rebuyAmount.value))
+}
 watch([autoStartSeconds, autoTimerEligible, () => props.busy, () => props.connected], ([seconds, eligible, busy, connected]) => {
   clearAutoTimer()
   // 私人桌：保留窗口结束且勾选自动后倒 3 秒；公开桌：本手结束立即倒 10 秒
@@ -541,7 +556,7 @@ onBeforeUnmount(() => {
       </header>
       <div class="settlement-rows">
         <div class="settlement-row settlement-legend">
-          <span>玩家</span><span>开局本金</span><span>现有</span><span>盈亏</span>
+          <span>玩家</span><span>累计带入</span><span>比赛筹码</span><span>盈亏</span>
         </div>
         <div v-for="row in settlement.players" :key="row.id" class="settlement-row">
           <span class="settlement-name">
@@ -727,7 +742,7 @@ onBeforeUnmount(() => {
                 aria-label="本轮鱿鱼">鱿鱼</span>
               <strong class="player-name">{{ seat.player.nickname }}</strong>
               <span v-if="seat.player.status === 'FOLDED'" class="player-state">已弃牌</span>
-              <small class="player-stack" :title="`桌外备用 ${seat.player.reserveChips}`"><span aria-hidden="true">◉</span>{{ seat.player.chips }}</small>
+              <small class="player-stack" :title="`比赛备用 ${seat.player.reserveChips} · 累计带入 ${seat.player.buyIn}`"><span aria-hidden="true">◉</span>{{ seat.player.chips }}</small>
             </div>
             <span v-if="seat.player.streetBet" class="bet-chip">{{ seat.player.streetBet }}</span>
           </template>
@@ -745,8 +760,10 @@ onBeforeUnmount(() => {
       <div class="bankroll-summary">
         <span>桌上 <strong>{{ me.chips }}</strong></span>
         <span>备用 <strong>{{ me.reserveChips }}</strong></span>
-        <span>当前总计 <strong>{{ me.totalChips }}</strong></span>
-        <span v-if="me.chips < table.minBuyIn" class="bankroll-warning">需要补码</span>
+        <span>比赛筹码 <strong>{{ me.totalChips }}</strong></span>
+        <span>钱包 <strong>{{ me.walletChips }}</strong></span>
+        <span v-if="me.chips < table.minBuyIn && !me.reserveChips && walletChips" class="bankroll-warning">需追加带入</span>
+        <span v-else-if="me.chips < table.minBuyIn" class="bankroll-warning">需要补码</span>
         <button class="chip-manager-toggle" type="button" :aria-expanded="chipManagerOpen"
           @click="chipManagerOpen = !chipManagerOpen">{{ chipManagerOpen ? '收起' : '管理筹码' }}</button>
       </div>
@@ -758,7 +775,12 @@ onBeforeUnmount(() => {
         <button :disabled="busy || !connected || !canCashOut" @click="transfer('CASH_OUT')">回收</button>
         <button class="cash-all" :disabled="busy || !connected || !me.chips" @click="transfer('CASH_OUT', me.chips)">全部回收</button>
       </div>
-      <small v-if="chipManagerOpen">只可在两局之间调整；桌上需保持 {{ table.minBuyIn }}–{{ table.maxBuyIn }}，也可全部回收暂时停手。</small>
+      <div v-if="chipManagerOpen && walletChips" class="bankroll-rebuy">
+        <label>追加金额<input v-model.number="rebuyAmount" type="number" min="1" :max="walletChips" step="1" @input="rebuyEdited = true" /></label>
+        <button class="rebuy" :disabled="busy || !connected || !canRebuy" @click="submitRebuy">追加带入</button>
+        <small>从钱包再拿 {{ rebuyAmount }} 进比赛备用（累计带入 {{ me.buyIn }} → {{ me.buyIn + (canRebuy ? Number(rebuyAmount) : 0) }}），之后用「补码」拿到桌上。</small>
+      </div>
+      <small v-if="chipManagerOpen">只可在两局之间调整；桌上需保持 {{ table.minBuyIn }}–{{ table.maxBuyIn }}，也可全部回收暂时停手。累计带入 {{ me.buyIn }}，本局试算按它算盈亏。</small>
       <small v-if="table.privateTable && me.chips < table.minBuyIn" class="top-up-reminder">桌上筹码低于最低带入 {{ table.minBuyIn }}，自动下一局已暂停；补码后会自动恢复。</small>
       <small v-else-if="table.privateTable && me.timedOut" class="top-up-reminder">上一手已超时，自动下一局已暂停；准备好后请手动开始。</small>
     </section>

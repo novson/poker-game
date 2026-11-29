@@ -94,6 +94,12 @@ public class TableController {
                 Boolean.TRUE.equals(request.open()));
     }
 
+    @PostMapping("/{tableId}/chips/rebuy")
+    public TableViews.TableView rebuy(@PathVariable UUID tableId,
+                                     @Valid @RequestBody Requests.ChipCommand request) {
+        return service.rebuy(tableId, request.playerId(), request.reconnectToken(), request.amount());
+    }
+
     @PostMapping("/{tableId}/chips/top-up")
     public TableViews.TableView topUp(@PathVariable UUID tableId,
                                       @Valid @RequestBody Requests.ChipCommand request) {

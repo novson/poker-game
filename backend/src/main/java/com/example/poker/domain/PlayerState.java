@@ -19,7 +19,10 @@ public final class PlayerState {
     private boolean raiseAllowed;
     private boolean leaving;
     private boolean timedOut;
-    private final int startingBankroll;
+    /** 累计带入：入座时的比赛带入 + 之后每次追加带入。整场盈亏 = 比赛筹码 - 这个数。 */
+    private int totalBuyIn;
+    /** 钱包里没带上桌的金币（只有自己看得到）。AI 恒为 0。 */
+    private int walletChips;
     /** 鱿鱼游戏：本轮已拿到的鱿鱼标记数量（可以累计）。 */
     private int squidMarkers;
     private PlayerStatus status = PlayerStatus.SITTING;
@@ -36,6 +39,15 @@ public final class PlayerState {
 
     public PlayerState(UUID id, UUID reconnectToken, UUID accountId, String nickname, int seat, int chips,
                        int reserveChips, boolean ai) {
+        this(id, reconnectToken, accountId, nickname, seat, chips, reserveChips, 0, ai);
+    }
+
+    /**
+     * 三层筹码：桌上（chips）+ 比赛备用（reserveChips）= 本场比赛筹码；walletChips 是账号钱包里
+     * 没带上桌的部分。累计带入 = 桌上 + 比赛备用（入座那一刻），之后每次追加带入再往上加。
+     */
+    public PlayerState(UUID id, UUID reconnectToken, UUID accountId, String nickname, int seat, int chips,
+                       int reserveChips, int walletChips, boolean ai) {
         this.id = id;
         this.reconnectToken = reconnectToken;
         this.accountId = accountId;
@@ -43,9 +55,9 @@ public final class PlayerState {
         this.seat = seat;
         this.chips = chips;
         this.reserveChips = reserveChips;
+        this.walletChips = walletChips;
         this.ai = ai;
-        // 入座时的本金快照：整场盈亏 = 现在的总额 - 这个数
-        this.startingBankroll = chips + reserveChips;
+        this.totalBuyIn = chips + reserveChips;
     }
 
     public UUID id() { return id; }
@@ -58,8 +70,14 @@ public final class PlayerState {
     public boolean ai() { return ai; }
     public int chips() { return chips; }
     public int reserveChips() { return reserveChips; }
+    /** 本场比赛筹码 = 桌上 + 比赛备用（不含钱包）。 */
     public int totalChips() { return chips + reserveChips; }
-    public int startingBankroll() { return startingBankroll; }
+    /** 累计带入（试算基准）。 */
+    public int totalBuyIn() { return totalBuyIn; }
+    /** 钱包里没带上桌的金币。 */
+    public int walletChips() { return walletChips; }
+    /** 账号总金币 = 钱包 + 本场比赛筹码。入座期间账号余额就是这个数。 */
+    public int goldChips() { return walletChips + totalChips(); }
     public int streetBet() { return streetBet; }
     public int handBet() { return handBet; }
     public boolean acted() { return acted; }
@@ -129,25 +147,25 @@ public final class PlayerState {
     }
 
     /**
-     * 管理员把该座位的桌上筹码与备用筹码之和改成 total。
-     * 两局之间按默认带入重新落座；牌局进行中不增桌上筹码，避免中途改写已下注的行动栈。
+     * 追加带入：从钱包再拿一笔进比赛备用，累计带入同步加上（试算基准跟着涨）。
+     * 钱包金额校验由 PokerTable 负责。
      */
-    public void replaceTotal(int total, boolean betweenHands, int tableBuyIn, int maxOnTable) {
+    public void rebuy(int amount) {
+        if (amount <= 0) throw new IllegalArgumentException("追加带入金额必须大于 0");
+        if (amount > walletChips) throw new IllegalArgumentException("钱包金币不足");
+        walletChips -= amount;
+        reserveChips += amount;
+        totalBuyIn += amount;
+    }
+
+    /**
+     * 管理员把账号总金币改成 total。只动钱包：已经带上桌的比赛筹码不变，
+     * 总金币不够比赛筹码时钱包记 0（桌上筹码不能被管理员凭空抹掉）。
+     */
+    public void replaceWallet(int total) {
         if (total < 0 || total > 10_000_000)
             throw new IllegalArgumentException("账号筹码必须在 0 到 10,000,000 之间");
-        if (betweenHands) {
-            int onTable = Math.min(total, Math.min(maxOnTable, Math.max(tableBuyIn, 0)));
-            chips = onTable;
-            reserveChips = total - onTable;
-            streetBet = 0;
-            handBet = 0;
-            sit();
-            return;
-        }
-        int kept = Math.min(chips, total);
-        chips = kept;
-        reserveChips = total - kept;
-        if (chips == 0 && status == PlayerStatus.ACTIVE) status = PlayerStatus.ALL_IN;
+        walletChips = Math.max(0, total - totalChips());
     }
 
     public int pay(int amount) {

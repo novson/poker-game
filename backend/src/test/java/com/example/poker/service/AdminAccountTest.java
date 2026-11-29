@@ -88,7 +88,7 @@ class AdminAccountTest {
     }
 
     @Test
-    void setsEveryAccountToTheSameChipTotalAndRebalancesSeatedPlayers() {
+    void setsEveryAccountToTheSameGoldTotalAndOnlyTouchesTheWalletOfSeatedPlayers() {
         Path file = temporaryDirectory.resolve("admin-all-chips.json");
         PokerSettings settings = new PokerSettings((Path) null);
         AccountService accounts = new AccountService(new ObjectMapper().findAndRegisterModules(), settings, file);
@@ -98,24 +98,32 @@ class AdminAccountTest {
         AccountViews.AccountSession bob = accounts.create("Bob");
         accounts.adminUpdate(alice.accountId(), null, 4_000, null);
 
+        // Alice 4,000 金币，比赛带入 2,000：上桌 2,000、备用 0、钱包 2,000
         TableViews.SessionView aliceSeat = tables.create("周末牌局", "ignored",
                 alice.accountId(), alice.accountToken(), 2, false, 0, 2_000);
         tables.join(aliceSeat.table().id(), "ignored", bob.accountId(), bob.accountToken(), 2_000);
         TableViews.SessionView guest = tables.create("游客桌", "Guest", 2, false, 0, 2_000);
 
-        assertThat(controller.updateAllChips("secret", new Requests.AdminSetAllChips(9_000)))
-                .extracting(AccountViews.AdminAccount::chips).containsOnly(9_000);
+        assertThat(controller.updateAllChips("secret", new Requests.AdminSetAllChips(9_000))
+        ).extracting(AccountViews.AdminAccount::chips).containsOnly(9_000);
 
+        // 比赛筹码原样不动，差额全进钱包
         TableViews.PlayerView aliceView = player(tables.get(
                 aliceSeat.table().id(), aliceSeat.playerId(), aliceSeat.reconnectToken()), aliceSeat.playerId());
         assertThat(aliceView.chips()).isEqualTo(2_000);
-        assertThat(aliceView.reserveChips()).isEqualTo(7_000);
-        assertThat(aliceView.totalChips()).isEqualTo(9_000);
+        assertThat(aliceView.reserveChips()).isZero();
+        assertThat(aliceView.totalChips()).isEqualTo(2_000);
+        assertThat(aliceView.walletChips()).isEqualTo(7_000);
+        assertThat(aliceView.goldChips()).isEqualTo(9_000);
 
+        // 之后钱包追加 + 补码都只挪动位置，账号总金币不变
+        tables.rebuy(aliceSeat.table().id(), aliceSeat.playerId(), aliceSeat.reconnectToken(), 1_000);
         tables.topUp(aliceSeat.table().id(), aliceSeat.playerId(), aliceSeat.reconnectToken(), 500);
         assertThat(accounts.adminList()).extracting(AccountViews.AdminAccount::chips).containsOnly(9_000);
-        assertThat(player(tables.get(guest.table().id(), guest.playerId(), guest.reconnectToken()), guest.playerId())
-                .totalChips()).isEqualTo(10_000);
+        // 游客没账号，不会被一键改金币波及：比赛带入 2,000 之外还有 8,000 留在虚拟钱包
+        TableViews.PlayerView guestView = player(tables.get(guest.table().id(), guest.playerId(), guest.reconnectToken()), guest.playerId());
+        assertThat(guestView.totalChips()).isEqualTo(2_000);
+        assertThat(guestView.goldChips()).isEqualTo(10_000);
 
         AccountService reloaded = new AccountService(new ObjectMapper().findAndRegisterModules(), settings, file);
         assertThat(reloaded.adminList()).extracting(AccountViews.AdminAccount::chips).containsOnly(9_000);
@@ -141,9 +149,11 @@ class AdminAccountTest {
         TableViews.PlayerView after = player(tables.get(
                 aliceSeat.table().id(), aliceSeat.playerId(), aliceSeat.reconnectToken()), aliceSeat.playerId());
 
+        // 手牌进行中桌上筹码不动；比赛筹码也不动，钱包补足到 7,000
         assertThat(after.chips()).isEqualTo(before.chips());
-        assertThat(after.reserveChips()).isEqualTo(7_000 - before.chips());
-        assertThat(after.totalChips()).isEqualTo(7_000);
+        assertThat(after.reserveChips()).isEqualTo(before.reserveChips());
+        assertThat(after.goldChips()).isEqualTo(7_000);
+        assertThat(after.walletChips()).isEqualTo(7_000 - after.totalChips());
         assertThat(accounts.profile(alice.accountId(), alice.accountToken()).chips()).isEqualTo(7_000);
     }
 

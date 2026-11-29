@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canTopUpAmount, suggestedTopUp, topUpBounds, topUpToMax } from './chips'
+import { canRebuyAmount, canTopUpAmount, suggestedRebuy, suggestedTopUp, topUpBounds, topUpToMax } from './chips'
 
 const table = { minBuyIn: 1000, defaultBuyIn: 2000, maxBuyIn: 4000, bigBlind: 20 }
 
@@ -46,5 +46,37 @@ describe('一键补到带入上限', () => {
 
   it('returns zero for a missing player', () => {
     expect(topUpToMax(table, null)).toBe(0)
+  })
+})
+
+describe('追加带入（钱包 → 比赛筹码）', () => {
+  const session = { ...table, totalChips: 10000 }
+
+  it('refills the session stack back to one default session', () => {
+    // 比赛筹码输光 → 补回一整场（10,000），钱包不够就有多少补多少
+    expect(suggestedRebuy(session, { chips: 0, reserveChips: 0, walletChips: 40000 })).toBe(10000)
+    expect(suggestedRebuy(session, { chips: 0, reserveChips: 0, walletChips: 3000 })).toBe(3000)
+    // 比赛筹码还剩 2,000 → 补 8,000
+    expect(suggestedRebuy(session, { chips: 2000, reserveChips: 0, walletChips: 40000 })).toBe(8000)
+  })
+
+  it('never suggests below one default stack when the session is nearly full', () => {
+    // 比赛筹码 9,000：离一场只差 1,000，但至少补一个默认上桌 2,000
+    expect(suggestedRebuy(session, { chips: 4000, reserveChips: 5000, walletChips: 40000 })).toBe(2000)
+  })
+
+  it('suggests nothing without wallet chips', () => {
+    expect(suggestedRebuy(session, { chips: 0, reserveChips: 0, walletChips: 0 })).toBe(0)
+    expect(suggestedRebuy(session, { chips: 0, reserveChips: 0 })).toBe(0)
+  })
+
+  it('only accepts a whole number of chips within the wallet', () => {
+    const me = { chips: 0, reserveChips: 0, walletChips: 5000 }
+    expect(canRebuyAmount(me, 1)).toBe(true)
+    expect(canRebuyAmount(me, 5000)).toBe(true)
+    expect(canRebuyAmount(me, 5001)).toBe(false)
+    expect(canRebuyAmount(me, 0)).toBe(false)
+    expect(canRebuyAmount(me, 100.5)).toBe(false)
+    expect(canRebuyAmount({ walletChips: 0 }, 100)).toBe(false)
   })
 })

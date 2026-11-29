@@ -35,6 +35,7 @@ public final class Requests {
             @Min(2) @Max(6) Integer maxPlayers,
             Boolean privateTable,
             @Min(0) @Max(5) Integer aiPlayers,
+            /** 房主的本场比赛带入（语义同 JoinTable.buyIn），不是上桌金额。 */
             @Min(1) @Max(10_000_000) Integer buyIn,
             /** 是否开启鱿鱼游戏。 */
             Boolean squidGame,
@@ -43,6 +44,7 @@ public final class Requests {
             /** 鱿鱼赔付：给每个有标记的玩家赔多少个 BB（1–100）。 */
             @Min(1) @Max(100) Integer squidPenaltyBigBlinds) {}
 
+    /** buyIn 是「本场比赛带入」（不低于该桌最低带入、不超过账号金币），不是上桌金额；省略则取默认比赛带入。 */
     public record JoinTable(@NotBlank @Size(max = 16) String nickname,
                             UUID accountId,
                             UUID accountToken,

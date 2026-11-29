@@ -186,14 +186,15 @@ public final class PokerTable {
 
     /**
      * 欠着鱿鱼罚金的人要离桌：离桌后没人能再替 TA 补码/结算，挂着欠款只会把牌桌锁死
-     * 在「不允许开始下一局」。所以离桌前用全部筹码（桌上 + 备用）尽量付清，付不清的免除；
-     * 收款人也不在桌上时义务直接作废。
+     * 在「不允许开始下一局」。所以离桌前先把钱包里的金币全部调进比赛备用，再用全部筹码
+     * 尽量付清，付不清的免除；收款人也不在桌上时义务直接作废。
      */
     private void settleSquidDebtBeforeLeaving(PlayerState player) {
         if (!squidGame || squidObligations.isEmpty()) return;
         boolean owes = squidObligations.stream()
                 .anyMatch(obligation -> obligation.squidId().equals(player.id()) && obligation.amount() > 0);
         if (!owes) return;
+        if (player.walletChips() > 0) player.rebuy(player.walletChips());
         for (SquidObligation obligation : squidObligations) {
             if (!obligation.squidId().equals(player.id()) || obligation.amount() <= 0) continue;
             PlayerState recipient = players.stream()
@@ -326,18 +327,24 @@ public final class PokerTable {
     }
 
     public synchronized PlayerState join(String nickname) {
-        return join(nickname, startingChips);
+        return join(nickname, null);
     }
 
+    /** 游客入座：没有账号钱包，buyIn 是这场比赛的带入，其余额度留在「虚拟钱包」里可追加。 */
     public synchronized PlayerState join(String nickname, Integer buyIn) {
-        PlayerState player = addPlayer(null, nickname, false, buyIn == null ? startingChips : buyIn, totalChips);
+        int sessionBuyIn = buyIn == null ? totalChips : buyIn;
+        PlayerState player = addPlayer(null, nickname, false, sessionBuyIn, totalChips);
         message = joinMessage(nickname);
         return player;
     }
 
+    /**
+     * 账号入座：buyIn 是「本场比赛带入」，从账号金币（bankroll）里锁定；没填就取
+     * min(默认比赛带入, 账号金币)。剩下的金币留在钱包，只有追加带入时才会再上桌。
+     */
     public synchronized PlayerState join(UUID accountId, String nickname, Integer buyIn, int bankroll) {
-        int requestedBuyIn = buyIn == null ? startingChips : buyIn;
-        PlayerState player = addPlayer(accountId, nickname, false, requestedBuyIn, bankroll);
+        int sessionBuyIn = buyIn == null ? Math.min(totalChips, bankroll) : buyIn;
+        PlayerState player = addPlayer(accountId, nickname, false, sessionBuyIn, bankroll);
         message = joinMessage(nickname);
         return player;
     }
@@ -348,28 +355,47 @@ public final class PokerTable {
         return nickname + " 已入座，下一局开始参与";
     }
 
+    /** AI 没有钱包：整份额度都算比赛筹码，这样它每局自动补码的逻辑不用动。 */
     public synchronized PlayerState joinAi(String nickname) {
         if (!privateTable) throw new IllegalStateException("只有私人牌桌可以加入 AI");
-        PlayerState player = addPlayer(null, nickname, true, startingChips, totalChips);
+        PlayerState player = addPlayer(null, nickname, true, totalChips, totalChips);
         message = nickname + " 已就座";
         return player;
     }
 
-    private PlayerState addPlayer(UUID accountId, String nickname, boolean ai, int buyIn, int bankroll) {
+    /**
+     * 三层筹码：桌上（minBuyIn–maxBuyIn）⊂ 本场比赛筹码（sessionBuyIn）⊂ 账号金币（bankroll）。
+     * 入座时桌上先放默认带入（不超过比赛带入），差额留在比赛备用，再往外的留在钱包。
+     */
+    private PlayerState addPlayer(UUID accountId, String nickname, boolean ai, int sessionBuyIn, int bankroll) {
         // 牌局进行中也可以入座：新玩家状态是 SITTING，不参与当前这手牌，从下一局开始发牌
         if (players.size() >= maxPlayers) throw new IllegalStateException("牌桌已满");
         if (players.stream().anyMatch(player -> player.nickname().equalsIgnoreCase(nickname)))
             throw new IllegalArgumentException("昵称已被使用");
-        if (buyIn < minBuyIn || buyIn > maxBuyIn)
-            throw new IllegalArgumentException("带入筹码必须在 " + minBuyIn + " 到 " + maxBuyIn + " 之间");
-        if (bankroll < buyIn) throw new IllegalArgumentException("账号可用筹码不足");
+        if (sessionBuyIn < minBuyIn)
+            throw new IllegalArgumentException("比赛带入不能低于最低带入 " + minBuyIn);
+        if (bankroll < sessionBuyIn) throw new IllegalArgumentException("账号可用筹码不足");
+        int onTable = Math.min(startingChips, sessionBuyIn);
         PlayerState player = new PlayerState(UUID.randomUUID(), UUID.randomUUID(), accountId, nickname,
-                firstFreeSeat(), buyIn, bankroll - buyIn, ai);
+                firstFreeSeat(), onTable, sessionBuyIn - onTable, bankroll - sessionBuyIn, ai);
         // 第一个坐下的人就是创建人，只有 TA 能发起本局试算
         if (players.isEmpty()) ownerPlayerId = player.id();
         players.add(player);
         players.sort(Comparator.comparingInt(PlayerState::seat));
         return player;
+    }
+
+    /**
+     * 追加带入：局间从钱包再拿一笔进比赛备用。累计带入同步加上，
+     * 所以本局试算的基准不会被「输了再买」洗掉。之后再用补码把它拿到桌上。
+     */
+    public synchronized void rebuy(UUID playerId, int amount) {
+        ensureBetweenHands();
+        PlayerState player = requirePlayer(playerId);
+        if (amount <= 0) throw new IllegalArgumentException("追加带入金额必须大于 0");
+        if (amount > player.walletChips()) throw new IllegalArgumentException("钱包金币不足");
+        player.rebuy(amount);
+        message = player.nickname() + " 从钱包追加带入 " + amount;
     }
 
     public synchronized PlayerState currentPlayer() {
@@ -410,18 +436,18 @@ public final class PokerTable {
         message = player.nickname() + " 补码 " + amount;
     }
 
-    /** 把已入座账号的总筹码改成 total。没找到该账号时返回 false。 */
+    /**
+     * 把已入座账号的总金币改成 total。只动钱包：桌上和比赛备用不变，
+     * 否则管理员一键改筹码会把正在进行的比赛筹码也改掉。没找到该账号时返回 false。
+     */
     public synchronized boolean resetAccountBankroll(UUID accountId, int total) {
         if (accountId == null) return false;
         PlayerState player = players.stream()
                 .filter(candidate -> accountId.equals(candidate.accountId()))
                 .findFirst().orElse(null);
         if (player == null || player.ai()) return false;
-        boolean betweenHands = phase == GamePhase.WAITING || phase == GamePhase.SHOWDOWN;
-        player.replaceTotal(total, betweenHands, startingChips, maxBuyIn);
-        if (handStartingTotals.containsKey(player.id()))
-            handStartingTotals.put(player.id(), player.totalChips());
-        message = "管理员已将账号筹码调整为 " + total;
+        player.replaceWallet(total);
+        message = "管理员已将账号金币调整为 " + total;
         return true;
     }
 
@@ -464,9 +490,10 @@ public final class PokerTable {
     }
 
     public synchronized SettlementCalculator.Plan settlementPlan() {
+        // 盈亏 = 本场比赛筹码 - 累计带入（只看带上桌的，钱包不参与）
         List<SettlementCalculator.Entry> entries = players.stream()
                 .map(player -> new SettlementCalculator.Entry(player.id(), player.nickname(), player.ai(),
-                        player.startingBankroll(), player.totalChips()))
+                        player.totalBuyIn(), player.totalChips()))
                 .toList();
         return SettlementCalculator.plan(entries, ownerPlayerId);
     }
@@ -836,9 +863,9 @@ public final class PokerTable {
                 obligation.settle(obligation.amount());
                 continue;
             }
-            waived += paySquidObligation(obligation, squid, recipient, squid.ai());
+            waived += paySquidObligation(obligation, squid, recipient, true);
         }
-        if (waived > 0) appendSquidNotice("AI 筹码不足以付清罚金，免除 " + waived + " 筹码");
+        if (waived > 0) appendSquidNotice("鱿鱼筹码不足以付清罚金，免除 " + waived + " 筹码");
 
         for (SquidObligation obligation : squidObligations) {
             squidDebt.merge(obligation.squidId(), obligation.amount(), Integer::sum);
@@ -857,12 +884,10 @@ public final class PokerTable {
     /**
      * 执行一笔鱿鱼赔付，返回被免除的金额。
      *
-     * 真人只用桌上筹码付（要不要补码是玩家自己的决定，界面上有「结算赔付」按钮）。
-     * AI 没有人替它点按钮，允许直接从备用筹码调过来付清 —— 否则 AI 欠款会让整张牌桌
-     * 永远停在「不允许开始下一局」上，没有任何路径能替它结清。
-     * 离桌的欠款人同理：离桌后不可能再补码，也允许动用备用筹码。
-     *
-     * allowReserve 且全部筹码赔光仍不够的，剩余部分免除：欠款人已经一分钱都拿不出来，
+     * 罚金从比赛筹码（桌上 → 比赛备用）里扣，真人和 AI 一样自动扣：备用本来就是这场比赛的钱，
+     * 没必要让真人多点一次「结算赔付」。比赛筹码赔光还不够的记成欠款，玩家可以从钱包追加带入
+     * 再结清（界面上有「结算赔付」按钮）。
+     * 比赛筹码和钱包都一分不剩的，剩余部分免除：欠款人已经没有任何来源能赔，
      * 挂着这笔账只会把牌桌锁死。收款人已不在桌上时义务作废（钱无处可交）。
      */
     private int paySquidObligation(SquidObligation obligation, PlayerState squid,
@@ -881,7 +906,7 @@ public final class PokerTable {
             obligation.settle(payable);
         }
         int waived = obligation.amount();
-        if (waived > 0 && allowReserve && squid.totalChips() == 0) {
+        if (waived > 0 && allowReserve && squid.goldChips() == 0) {
             obligation.settle(waived);
             return waived;
         }
@@ -926,7 +951,7 @@ public final class PokerTable {
             touched = true;
             PlayerState recipient = players.stream()
                     .filter(p -> p.id().equals(obligation.recipientId())).findFirst().orElse(null);
-            paySquidObligation(obligation, squid, recipient, squid.ai());
+            paySquidObligation(obligation, squid, recipient, true);
         }
         if (!touched) return false;
         squidDebt.clear();

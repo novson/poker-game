@@ -96,16 +96,29 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - 动作合法性入口：`PokerTable.act()` 一处统一校验，包括 `acted`/`streetBet`/`raiseAllowed`。
 - 新增动作类型（ActionType 枚举）必须同步更新：前端 `rules.js` 中 `validRaise/canAllIn/quickRaiseTo`、UI `PokerRoom.vue` 行动条、`PokerAiStrategy.decide`、`PokerAdvisor.advise`。
 
-### 3.3 金额模型
-- `PlayerState` 维护三组数：`chips`（桌上）/ `reserveChips`（账号备用）/ `totalChips`（两者之和）。
+### 3.3 金额模型（三层：钱包 ⊃ 比赛筹码 ⊃ 桌上）
+- **金币三层**（2026-11-29 起）：账号金币（钱包）⊃ 本场比赛筹码 ⊃ 桌上筹码。`PlayerState` 对应四组数：
+  `chips`（桌上）/ `reserveChips`（比赛备用）/ `walletChips`（钱包里没带上桌的，只有本人可见，AI 恒 0）/
+  `totalBuyIn`（累计带入）。`totalChips() = chips + reserveChips` 是**本场比赛筹码**；
+  `goldChips() = walletChips + totalChips()` 是**账号总金币**，入座期间账号余额写的就是它。
+- **入座**：`join(..., buyIn, bankroll)` 的 `buyIn` 是「本场比赛带入」，不是上桌金额。校验
+  `buyIn ≥ minBuyIn`（「比赛带入不能低于最低带入」）且 `bankroll ≥ buyIn`（「账号可用筹码不足」）；
+  上桌 = `min(defaultBuyIn, buyIn)`，差额留比赛备用，再往外的留钱包。`buyIn == null` 取
+  `min(totalChips, bankroll)`。游客的「钱包」是设置项 `totalChips` 的虚拟额度；AI 整份额度都算比赛筹码
+  （`joinAi` 传 `totalChips` 作带入），这样 `autoTopUpAi()` 不用动。
 - `pay()` 扣桌上、累 streetBet 与 handBet，扣到 0 自动转 ALL_IN。
-- `win()` 直接加桌上（不算账号；`synchronizeAccounts` 在每手结束后把 `totalChips` 写回账号）。
-- `topUp/cashOut` 只在两局之间（`ensureBetweenHands`）可调，且桌上的筹码不能跌破 `minBuyIn`。
+- `win()` 直接加桌上（不算钱包；`synchronizeAccounts` 在两局之间把 `goldChips()` 写回账号）。
+- `topUp/cashOut` 只在两局之间（`ensureBetweenHands`）可调、只在桌上 ↔ 比赛备用之间转，且桌上不能跌破 `minBuyIn`；
+  **补码不能动钱包**。
+- **追加带入** `PokerTable.rebuy(playerId, amount)`：局间从钱包再拿一笔进比赛备用，`totalBuyIn += amount`。
+  `POST /api/tables/{id}/chips/rebuy`，错误：「钱包金币不足」「必须大于 0」。
+- **管理员改金币只动钱包**：`resetAccountBankroll()` → `PlayerState.replaceWallet(total)`，桌上与备用不变；
+  总金币不够比赛筹码时钱包记 0。
 - 边池：按 `handBet` 分层取 unique level，逐层 `pot = (level - previous) × contributors`，每个 level 取贡献者中最大牌型者均分（余数按 `seat` 偏移分配）。
 
 ### 3.3.1 本局试算（整场清算）
-- **基准**：`PlayerState.startingBankroll` 是入座时的 `chips + reserveChips` 快照，
-  整场盈亏 = `totalChips - startingBankroll`。补码/回收只在桌上与备用之间转，不影响本金。
+- **基准**：`PlayerState.totalBuyIn`（累计带入 = 入座带入 + 之后每次追加带入），
+  整场盈亏 = `totalChips - totalBuyIn`（只看带上桌的，钱包不参与）。追加带入不算输赢；补码/回收只在桌上与备用之间转，也不影响基准。
 - **只有创建人能开关**：`PokerTable.ownerPlayerId` 在第一个 `addPlayer` 时记下；
   `setSettlementOpen()` 非创建人调用抛 `IllegalStateException`。打开后 `TableView.settlement` 非 null，
   `canSettle` 只对创建人为 true，前端据此决定「按钮给谁看、面板给谁看」。
@@ -247,7 +260,8 @@ B=http://localhost:8080          # 以下所有示例的基点
 | POST | `/api/tables/{id}/actions` | `playerId+token` | 提交下注动作 |
 | POST | `/api/tables/{id}/leave` | `playerId+token` | 结算离桌；局中预约本手结束后释放座位 |
 | POST | `/api/tables/{id}/seat` | `playerId+token` | 换座到空座位（只能两局之间） |
-| POST | `/api/tables/{id}/chips/top-up` | `playerId+token` | 桌上补码（备用 → 桌上） |
+| POST | `/api/tables/{id}/chips/top-up` | `playerId+token+amount` | 桌上补码（比赛备用 → 桌上），只能两局之间 |
+| POST | `/api/tables/{id}/chips/rebuy` | `playerId+token+amount` | 追加带入（钱包 → 比赛备用），累计带入同步加，只能两局之间 |
 | POST | `/api/tables/{id}/chips/cash-out` | `playerId+token` | 回收（桌上 → 备用） |
 | POST | `/api/tables/{id}/emotes` | `playerId+token` | 发送语音表情 |
 | POST | `/api/tables/{id}/show-cards` | `playerId+token` | 获胜者主动亮出底牌（**仅本手赢家**，弃牌获胜时牌局会保留 5 秒） |
@@ -408,7 +422,7 @@ curl -X POST $B/api/tables \
 }
 ```
 
-> **`chips` 是桌上筹码，`reserveChips` 是账号备用，`totalChips` 是两者之和。** 入座 2000 后账号还剩 8000 备用。
+> **`chips` 是桌上筹码，`reserveChips` 是比赛备用，`totalChips` 是两者之和（本场比赛筹码）。** `buyIn` 是累计带入；`walletChips`/`goldChips`（钱包 / 账号总金币）只有本人拿到值，别人是 null。
 
 ```bash
 # 2. 公开桌：其他人加入
@@ -781,6 +795,9 @@ mvn -B spring-boot:run
 | 400 `座位已被占用` | 换座目标 `seat` 已被他人占用 | 前端空座位才可点，点击前已过滤已占座位 |
 | 400 `座位号无效` | 换座目标 `seat` 超出 `[0, maxPlayers)` | 前端只渲染 `maxPlayers` 个座位 |
 | 400 `只能在两局之间换座` | 手牌进行中调用换座 | 前端牌局进行中禁用空座位按钮 |
+| 400 `比赛带入不能低于最低带入 X` | 入座 `buyIn < minBuyIn` | 大厅输入框 `min` 已是该桌最低带入 |
+| 400 `账号可用筹码不足` | 入座带入 > 账号金币 | 大厅输入框 `max` 已是账号金币 |
+| 400 `钱包金币不足` | 追加带入超过钱包 | 「追加带入」按钮按钱包上限禁用 |
 | 400 `带入筹码必须在 X 到 Y 之间` | 违反 `PokerSettings.validate()` | UI 提示并 clamp 到范围 |
 | 400 `账号已有保留座位` | 同一账号在别桌 | 先 `restoreAccountSeat()` 回到原桌 |
 | 400 `私人牌桌不能从大厅加入` | 大厅 join 私人桌 | 应通过 `POST /tables` 创建 + join，或分享邀请码（未实现） |
@@ -887,11 +904,13 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 - 唯一赢下**主池**的玩家拿 1 个鱿鱼标记；**主池平分不发**，**只赢边池不发**。
 - 标记可以**累计**（同一玩家多手连赢就多个）。
 - 标记发完后，**所有没有标记的人都是鱿鱼**，要给**每个有标记的玩家各 xx BB**（AI 座位同样参与）。
-- 赔付筹码不足时**不允许开始下一局**（真人），必须先补码并结清赔付。
-- **AI / 离桌者的赔付自动处理（2026-11-08）**：AI 与「欠款中离桌」的人没人替它们点结算按钮，
-  所以 `paySquidObligation()` 允许它们动用**备用筹码**（`PlayerState.drawFromReserve()`，不改状态）付清；
-  赔光全部筹码仍不够的剩余部分**免除**（挂账只会把牌桌锁死，没有任何路径能收到这笔钱）。
-  真人留在桌上时仍沿用「只扣桌上筹码、欠款挂账、补码后结算」的既有行为。
+- 赔付筹码不足时**不允许开始下一局**，必须先结清赔付。
+- **罚金从比赛筹码扣、钱包不自动扣（2026-11-29）**：`paySquidObligation()` 对真人和 AI 一律
+  `allowReserve=true`，按 桌上 → 比赛备用 的顺序自动扣（备用本来就是这场比赛的钱，不必让真人多点一次结算）。
+  比赛筹码赔光还不够的记成欠款：**钱包还有钱 → 欠款挂着**，等 TA「追加带入 → 补码 → 结算赔付」；
+  **比赛筹码和钱包都空 → 剩余部分免除**（挂账只会把牌桌锁死，没有任何路径能收到这笔钱）。
+- **欠款人离桌**：`settleSquidDebtBeforeLeaving()` 先把钱包全部调进备用（`rebuy(wallet)`），再用全部筹码付清，
+  付不清的免除。
 - 一轮结束后标记清空、标记池恢复，机制**重复**。
 
 **代码位置**：

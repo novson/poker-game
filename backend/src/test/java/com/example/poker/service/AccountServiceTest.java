@@ -244,8 +244,6 @@ class AccountServiceTest {
         assertThat(profile.ai().losses()).isEqualTo(1);
         assertThat(profile.chips()).isEqualTo(table.players().stream()
                 .filter(player -> player.id().equals(session.playerId()))
-                .findFirst().orElseThrow().chips()
-                + table.players().stream().filter(player -> player.id().equals(session.playerId()))
-                .findFirst().orElseThrow().reserveChips());
+                .findFirst().orElseThrow().goldChips());
     }
 }

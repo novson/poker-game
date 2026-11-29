@@ -65,6 +65,9 @@ export const api = {
   topUp: (tableId, playerId, reconnectToken, amount) => request(`/api/tables/${tableId}/chips/top-up`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, amount })
   }),
+  rebuy: (tableId, playerId, reconnectToken, amount) => request(`/api/tables/${tableId}/chips/rebuy`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, amount })
+  }),
   cashOut: (tableId, playerId, reconnectToken, amount) => request(`/api/tables/${tableId}/chips/cash-out`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, amount })
   }),

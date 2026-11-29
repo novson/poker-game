@@ -6,7 +6,7 @@ import { clearPokerAccount, normalizeLoginCodeInput, readPokerAccount, savePoker
 import { clearPokerSession, readPokerSession, savePokerSession } from './services/session'
 import { watchTable } from './services/socket'
 import { createTableRefresh, shouldApplyTable, tableExitMessage } from './services/tableSync'
-import { buyInState, tableAvailability } from './services/lobby'
+import { buyInState, defaultSessionBuyIn, tableAvailability } from './services/lobby'
 import { syncServerClock } from './services/clock'
 
 const tables = ref([])
@@ -107,8 +107,9 @@ function loadTables() {
     try {
       const latest = await api.listTables()
       tables.value = latest
+      // 入座默认比赛带入：默认比赛带入与账号金币取小（游客就是整份额度）
       joinBuyIns.value = Object.fromEntries(latest.map(item => [item.id,
-        joinBuyIns.value[item.id] ?? Math.min(item.defaultBuyIn, accountProfile.value?.chips ?? item.maxBuyIn)]))
+        joinBuyIns.value[item.id] ?? defaultSessionBuyIn(item, accountProfile.value?.chips ?? item.totalChips)]))
       tablesLoaded.value = true
       tablesError.value = ''
     } catch (e) { tablesError.value = e.message }
@@ -122,7 +123,7 @@ async function loadSettings() {
   settingsLoading.value = true
   try {
     tableSettings.value = await api.settings()
-    buyIn.value = tableSettings.value.defaultBuyIn
+    buyIn.value = defaultSessionBuyIn(tableSettings.value, availableBalance.value)
     settingsReady.value = true
   } catch (e) { error.value = e.message }
   finally { settingsLoading.value = false }
@@ -530,6 +531,11 @@ async function adjustChips(type, amount) {
   loadAccountProfile(true)
 }
 
+/** 追加带入：从钱包再拿一笔进比赛筹码，账号金币总量不变，只挪位置。 */
+async function rebuy(amount) {
+  await updateTable((id, viewer, token) => api.rebuy(id, viewer, token, Number(amount)))
+}
+
 async function settleLeave() {
   const id = table.value?.id
   const viewer = playerId.value
@@ -663,7 +669,7 @@ async function saveAdminSettings() {
   if (latest) {
     adminSettings.value = latest
     tableSettings.value = latest
-    buyIn.value = latest.defaultBuyIn
+    buyIn.value = defaultSessionBuyIn(latest, availableBalance.value)
   }
 }
 
@@ -727,7 +733,7 @@ onBeforeUnmount(() => {
 <template>
   <PokerRoom v-if="table" :table="table" :player-id="playerId" :advice="advice"
     :busy="busy" :connected="connected && tableSynced" :refreshing="refreshing" :emote-event="emoteEvent"
-    @action="action" @chips="adjustChips" @start="start" @emote="sendEmote" @leave="leave" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
+    @action="action" @chips="adjustChips" @rebuy="rebuy" @start="start" @emote="sendEmote" @leave="leave" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
   <main v-else class="lobby-shell">
     <nav class="brand">
       <div class="brand-lockup">
@@ -775,9 +781,9 @@ onBeforeUnmount(() => {
         </div>
         <div class="create-essentials">
           <label>人数<select v-model.number="maxPlayers"><option v-for="n in [2,3,4,5,6]" :key="n" :value="n">{{ n }} 人桌</option></select></label>
-          <label>带入筹码<input v-model.number="buyIn" type="number" :min="createBuyIn.minimum" :max="createBuyIn.maximum" step="1" :aria-invalid="!createBuyIn.valid" aria-describedby="create-buy-in-help" required /></label>
+          <label>比赛带入<input v-model.number="buyIn" type="number" :min="createBuyIn.minimum" :max="createBuyIn.maximum" step="1" :aria-invalid="!createBuyIn.valid" aria-describedby="create-buy-in-help" required /></label>
         </div>
-        <p id="create-buy-in-help" class="buy-in-help" :class="{ invalid: !createBuyIn.valid }">{{ createBuyIn.message || `可带入 ${createBuyIn.minimum}–${createBuyIn.maximum} · 可用筹码 ${availableBalance}` }}</p>
+        <p id="create-buy-in-help" class="buy-in-help" :class="{ invalid: !createBuyIn.valid }">{{ createBuyIn.message || `本场比赛带入 ${createBuyIn.minimum}–${createBuyIn.maximum} · 账号金币 ${availableBalance}` }}</p>
         <div v-if="!settingsReady && !settingsLoading && !initializing" class="lobby-error" role="alert">金额规则加载失败，重试后即可入座。<button type="button" @click="loadSettings">重试</button></div>
         <details class="create-advanced">
           <summary><span>更多设置</span><small>牌桌名称、AI 数量与金额说明</small></summary>
@@ -790,7 +796,7 @@ onBeforeUnmount(() => {
               <label>罚金（每个 BB）<input v-model.number="squidPenaltyBigBlinds" type="number" min="1" max="100" step="1" required /></label>
               <p>唯一赢下主池的玩家拿 1 个标记；标记发完后没有标记的人当鱿鱼，赔付给每个有标记的玩家各 {{ squidPenaltyBigBlinds }} 个 BB（AI 座位同样参与）。</p>
             </div>
-            <p>允许带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前可用 {{ availableBalance }} 筹码。</p>
+            <p>比赛带入从账号金币里锁定，输光了可在局间从钱包追加；其余金币留在钱包不受影响。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前账号金币 {{ availableBalance }}。</p>
           </div>
         </details>
         <button class="gold wide create-submit" :disabled="entryBlocked || !createBuyIn.valid"><span>{{ seatPending ? '正在入座…' : initializing || settingsLoading ? '正在准备…' : '创建并入座' }}</span><b aria-hidden="true">→</b></button>
@@ -804,8 +810,8 @@ onBeforeUnmount(() => {
       <div v-if="tables.length" class="table-list">
         <article v-for="item in tables" :key="item.id" class="table-row">
           <div class="table-identity"><span class="table-monogram">R</span><span><strong>{{ item.name }}</strong><small><i class="phase-dot" :class="{ waiting: item.phase === 'WAITING' || item.phase === 'SHOWDOWN' }"></i>{{ item.phaseLabel }}</small></span></div>
-          <span class="table-stakes"><strong>{{ item.smallBlind }}/{{ item.bigBlind }} · {{ item.playerCount }}/{{ item.maxPlayers }} 人</strong><small>总额度 {{ item.totalChips }}</small></span>
-          <label class="row-buy-in">带入<input v-model.number="joinBuyIns[item.id]" type="number" :min="joinBuyIn(item).minimum" :max="joinBuyIn(item).maximum" step="1" :aria-invalid="!joinBuyIn(item).valid" :aria-describedby="`buy-in-${item.id}`" :disabled="!tableAvailability(item).available" /><small :id="`buy-in-${item.id}`" :class="{ invalid: !joinBuyIn(item).valid }">{{ joinBuyIn(item).message || `范围 ${joinBuyIn(item).minimum}–${joinBuyIn(item).maximum}` }}</small></label>
+          <span class="table-stakes"><strong>{{ item.smallBlind }}/{{ item.bigBlind }} · {{ item.playerCount }}/{{ item.maxPlayers }} 人</strong><small>默认比赛带入 {{ item.totalChips }}</small></span>
+          <label class="row-buy-in">比赛带入<input v-model.number="joinBuyIns[item.id]" type="number" :min="joinBuyIn(item).minimum" :max="joinBuyIn(item).maximum" step="1" :aria-invalid="!joinBuyIn(item).valid" :aria-describedby="`buy-in-${item.id}`" :disabled="!tableAvailability(item).available" /><small :id="`buy-in-${item.id}`" :class="{ invalid: !joinBuyIn(item).valid }">{{ joinBuyIn(item).message || `比赛带入 ${joinBuyIn(item).minimum}–${joinBuyIn(item).maximum}` }}</small></label>
           <button :disabled="entryBlocked || !!tablesError || !joinBuyIn(item).valid || !tableAvailability(item).available" @click="join(item)">{{ tableAvailability(item).label }} <span v-if="tableAvailability(item).available" aria-hidden="true">→</span></button>
         </article>
       </div>
@@ -833,7 +839,7 @@ onBeforeUnmount(() => {
             <label>最低带入<input v-model.number="adminSettings.minBuyIn" type="number" min="1" max="10000000" step="1" /></label>
             <label>默认带入<input v-model.number="adminSettings.defaultBuyIn" type="number" min="1" max="10000000" step="1" /></label>
             <label>最高带入<input v-model.number="adminSettings.maxBuyIn" type="number" min="1" max="10000000" step="1" /></label>
-            <label>单次总筹码<input v-model.number="adminSettings.totalChips" type="number" min="100" max="10000000" step="1" /></label>
+            <label>默认比赛带入<input v-model.number="adminSettings.totalChips" type="number" min="100" max="10000000" step="1" /></label>
           </div>
           <div class="money-guide">
             <strong>当前相当于：最低 {{ settingsRatios.minimum }}BB · 默认 {{ settingsRatios.defaultValue }}BB · 最高 {{ settingsRatios.maximum }}BB · 总额度 {{ settingsRatios.bankroll }}BB</strong>
@@ -856,7 +862,7 @@ onBeforeUnmount(() => {
             </label>
             <button class="gold" type="submit" :disabled="busy || !adminAccounts.length">更新全部账号</button>
           </div>
-          <small>把每个账号改成这个筹码。两局之间按该桌默认带入重新分配桌上与备用筹码；牌局进行中保留桌上筹码，差额记入备用。</small>
+          <small>把每个账号的金币改成这个数。已入座的玩家只改钱包部分，桌上的比赛筹码不动；游客和 AI 不受影响。</small>
         </form>
         <p v-if="adminMessage" class="admin-notice">{{ adminMessage }}</p>
         <div v-if="adminAccounts.length" class="admin-account-list">
@@ -901,7 +907,7 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="account-summary">
           <div><span class="account-avatar">{{ accountProfile.nickname.slice(0, 1).toUpperCase() }}</span><span><strong>{{ accountProfile.nickname }}</strong><small>无密码账号 · 本机身份已保存</small></span></div>
-          <span class="account-bankroll"><small>长期筹码</small><strong>{{ accountProfile.chips }}</strong><button type="button" @click="switchAccount">切换账号</button></span>
+          <span class="account-bankroll"><small>账号金币</small><strong>{{ accountProfile.chips }}</strong><button type="button" @click="switchAccount">切换账号</button></span>
         </div>
         <section class="account-login-code">
           <div><strong>跨设备登录</strong><small>在手机或其他电脑选择“已有账号登录”，输入昵称和此登录码。</small></div>

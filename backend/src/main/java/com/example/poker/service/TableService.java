@@ -305,6 +305,16 @@ public class TableService {
         return accounts.adminList();
     }
 
+    /** 追加带入：局间从钱包再拿一笔进比赛筹码，试算基准同步累加。 */
+    public TableViews.TableView rebuy(UUID tableId, UUID playerId, UUID reconnectToken, int amount) {
+        return withTable(tableId, table -> {
+            table.authenticate(playerId, reconnectToken);
+            table.rebuy(playerId, amount);
+            finishUpdate(table);
+            return TableViews.TableView.from(table, playerId);
+        });
+    }
+
     public TableViews.TableView topUp(UUID tableId, UUID playerId, UUID reconnectToken, int amount) {
         return withTable(tableId, table -> {
             table.authenticate(playerId, reconnectToken);
@@ -394,9 +404,9 @@ public class TableService {
         synchronizeAccounts(table);
         table.removeLeavingPlayers().forEach(player -> {
             lastEmotes.remove(player.id());
-            // 离桌那一刻可能刚用桌上/备用筹码结过鱿鱼罚金（removeLeavingPlayers 内），
-            // 账号余额要以离桌后的最终值为准补写一次，别停在旧值。
-            if (player.accountId() != null) accounts.updateBalance(player.accountId(), player.totalChips());
+            // 离桌那一刻可能刚用桌上/备用/钱包筹码结过鱿鱼罚金（removeLeavingPlayers 内），
+            // 账号金币要以离桌后的最终值为准补写一次，别停在旧值。
+            if (player.accountId() != null) accounts.updateBalance(player.accountId(), player.goldChips());
         });
         if (table.players().stream().noneMatch(player -> !player.ai())) {
             tables.remove(table.id(), table);
@@ -447,14 +457,15 @@ public class TableService {
             // 账号也不在牌局，凭空消失。所以只在两局之间同步余额，崩溃时最多回退到
             // 上一手结束时的快照。战绩记录同样只在 SHOWDOWN 时产生。
             if (table.phase() == GamePhase.SHOWDOWN || table.phase() == GamePhase.WAITING) {
-                accounts.updateBalance(player.accountId(), player.totalChips());
+                // 账号金币 = 钱包 + 本场比赛筹码（入座期间钱包和比赛筹码是分开记的）
+                accounts.updateBalance(player.accountId(), player.goldChips());
             }
             if (table.phase() == GamePhase.SHOWDOWN && table.participatedInHand(player.id())) {
                 int netChips = player.totalChips() - table.handStartingTotal(player.id());
                 accounts.recordHand(player.accountId(), new AccountService.HandResult(
                         table.id(), table.name(), table.handNumber(),
                         table.privateTable() ? "AI" : "HUMAN", table.handResult(player.id()),
-                        netChips, player.totalChips()));
+                        netChips, player.goldChips()));
             }
         }
     }

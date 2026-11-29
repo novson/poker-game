@@ -55,7 +55,7 @@ async function openAdminPanel() {
 
 it('keeps money inputs free of the big-blind step so round numbers are valid', async () => {
   await openAdminPanel()
-  for (const label of ['最低带入', '默认带入', '最高带入', '单次总筹码']) {
+  for (const label of ['最低带入', '默认带入', '最高带入', '默认比赛带入']) {
     expect(moneyInput(label).getAttribute('step')).toBe('1')
   }
 

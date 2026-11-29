@@ -65,8 +65,12 @@ class TableServiceLifecycleTest {
         assertThat(reloaded.chips()).isEqualTo(9_990);
         assertThat(reloaded.overall().hands()).isEqualTo(1);
         assertThat(service.get(id, bob.playerId(), bob.reconnectToken()).players()).hasSize(1);
-        assertThat(service.create("第二桌", "Alice", account.accountId(), account.accountToken(),
-                2, false, 0, 2_000).table().players().get(0).totalChips()).isEqualTo(9_990);
+        var reseat = service.create("第二桌", "Alice", account.accountId(), account.accountToken(),
+                2, false, 0, 2_000).table().players().get(0);
+        // 第二桌比赛带入 2,000，钱包里留着 7,990；账号总金币不变
+        assertThat(reseat.totalChips()).isEqualTo(2_000);
+        assertThat(reseat.walletChips()).isEqualTo(7_990);
+        assertThat(reseat.goldChips()).isEqualTo(9_990);
         assertThatThrownBy(() -> service.get(id, alice.playerId(), alice.reconnectToken()))
                 .hasMessageContaining("座位已释放");
     }

@@ -26,12 +26,17 @@ public final class TableViews {
         }
     }
 
+    /**
+     * 座位视图。chips/reserveChips/totalChips 都是「本场比赛筹码」（桌上 / 比赛备用 / 两者之和），
+     * buyIn 是累计带入。walletChips/goldChips（钱包 / 账号总金币）只有本人看得到，别人拿到 null。
+     */
     public record PlayerView(UUID id, String nickname, int seat, int chips, int reserveChips, int totalChips,
                              int streetBet, int handBet,
                              String status, boolean ai, boolean dealer, boolean currentTurn, boolean canRaise,
                              boolean winner, List<String> bestCards, List<String> cards,
                              boolean leaving, boolean timedOut,
-                             int squidMarkers, boolean squidId, int squidDebt) {}
+                             int squidMarkers, boolean squidId, int squidDebt,
+                             int buyIn, Integer walletChips, Integer goldChips) {}
 
     /** 鱿鱼游戏状态：桌上还剩多少标记、赔付欠了多少。 */
     public record SquidView(boolean enabled, int markerTotal, int markersRemaining, int penaltyBigBlinds,
@@ -46,7 +51,7 @@ public final class TableViews {
     public record SquidSettlement(UUID squidId, String squid, UUID recipientId, String recipient,
                                   int amount, int paid, int outstanding, boolean settled) {}
 
-    /** 本局试算里一个人的账面：入座本金、当前筹码、整场盈亏。 */
+    /** 本局试算里一个人的账面：累计带入（bankroll，只含带上桌的）、当前比赛筹码、整场盈亏。 */
     public record SettlementPlayer(UUID id, String nickname, boolean ai, boolean owner,
                                    int bankroll, int current, int net) {}
 
@@ -96,7 +101,10 @@ public final class TableViews {
                         player.raiseAllowed(), table.showdownWinner(player.id()),
                         table.showdownBestCards(player.id()).stream().map(Card::toString).toList(), cards,
                         player.leaving(), player.timedOut(),
-                        player.squidMarkers(), table.squidId(player.id()), table.squidDebt(player.id()));
+                        player.squidMarkers(), table.squidId(player.id()), table.squidDebt(player.id()),
+                        player.totalBuyIn(),
+                        player.id().equals(viewerId) ? player.walletChips() : null,
+                        player.id().equals(viewerId) ? player.goldChips() : null);
             }).toList();
             return new TableView(table.id(), table.name(), table.maxPlayers(), table.privateTable(),
                     table.totalChips(), table.minBuyIn(), table.defaultBuyIn(), table.maxBuyIn(),

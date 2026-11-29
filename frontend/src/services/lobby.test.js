@@ -1,19 +1,27 @@
 import { expect, it } from 'vitest'
-import { buyInState, tableAvailability } from './lobby'
+import { buyInState, defaultSessionBuyIn, tableAvailability } from './lobby'
 
 const rules = { minBuyIn: 1000, maxBuyIn: 4000, totalChips: 10000 }
 
-it('limits buy-in to the actual account balance', () => {
+it('limits the session buy-in to the actual account balance', () => {
   expect(buyInState(rules, 2000, 1500)).toMatchObject({ maximum: 1500, valid: false })
   expect(buyInState(rules, 1500, 1500).valid).toBe(true)
   expect(buyInState(rules, 1000, 900).message).toContain('余额不足')
 })
 
-it('accepts integer chips including amounts not divisible by the blind', () => {
+it('accepts integer session buy-ins above the table max stack, up to the balance', () => {
   expect(buyInState(rules, 1001).valid).toBe(true)
-  for (const amount of ['', NaN, Infinity, 1000.5, 999, 4001]) {
+  // 比赛带入可以高于最高带入：多出来的留在比赛备用，不是上桌金额
+  expect(buyInState(rules, 8000).valid).toBe(true)
+  for (const amount of ['', NaN, Infinity, 1000.5, 999, 10001]) {
     expect(buyInState(rules, amount).valid).toBe(false)
   }
+})
+
+it('defaults the session buy-in to the smaller of the table default and the balance', () => {
+  expect(defaultSessionBuyIn(rules)).toBe(10000)
+  expect(defaultSessionBuyIn(rules, 3000)).toBe(3000)
+  expect(defaultSessionBuyIn({ ...rules, totalChips: 5000 }, 50000)).toBe(5000)
 })
 
 it('explains table availability without hiding occupied tables', () => {

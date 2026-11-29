@@ -18,7 +18,7 @@ function tableWith(players, extra = {}) {
     canSettle: false, settlementOpen: false, settlement: null, players, ...extra }
 }
 
-let app, root, started, chipCalls, seatCalls
+let app, root, started, chipCalls, seatCalls, rebuyCalls
 
 function mountRoom(table, playerId = 'me') {
   root = document.createElement('div')
@@ -26,12 +26,14 @@ function mountRoom(table, playerId = 'me') {
   started = []
   chipCalls = []
   seatCalls = []
+  rebuyCalls = []
   app = createApp({
     render: () => h(PokerRoom, {
       table, playerId, busy: false, connected: true, refreshing: false,
       onStart: () => started.push(true),
       onChips: (type, amount) => chipCalls.push({ type, amount }),
-      onChangeSeat: (seat) => seatCalls.push(seat)
+      onChangeSeat: (seat) => seatCalls.push(seat),
+      onRebuy: (amount) => rebuyCalls.push(amount)
     })
   })
   app.mount(root)
@@ -52,6 +54,55 @@ afterEach(() => {
   root?.remove()
   localStorage.clear()
   vi.unstubAllGlobals()
+})
+
+describe('追加带入（钱包 → 比赛筹码）', () => {
+  it('offers a rebuy from the wallet when the session stack is empty', async () => {
+    // 比赛筹码输光、钱包还有 40,000：建议补回一整场 10,000
+    mountRoom(tableWith([
+      seat('me', 'Alice', 0, { reserveChips: 0, walletChips: 40000, buyIn: 10000 }),
+      seat('bob', 'Bob', 1500)
+    ]))
+    expect(root.querySelector('.bankroll-summary').textContent).toContain('需追加带入')
+    root.querySelector('.chip-manager-toggle').click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    const row = root.querySelector('.bankroll-rebuy')
+    expect(row).not.toBeNull()
+    const input = row.querySelector('input')
+    expect(input.value).toBe('10000')
+    const button = row.querySelector('button.rebuy')
+    expect(button.disabled).toBe(false)
+    button.click()
+    expect(rebuyCalls).toEqual([10000])
+  })
+
+  it('blocks a rebuy above the wallet and hides the row without wallet chips', async () => {
+    mountRoom(tableWith([
+      seat('me', 'Alice', 0, { reserveChips: 0, walletChips: 3000, buyIn: 10000 }),
+      seat('bob', 'Bob', 1500)
+    ]))
+    root.querySelector('.chip-manager-toggle').click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const row = root.querySelector('.bankroll-rebuy')
+    expect(row.querySelector('input').value).toBe('3000')
+    const input = row.querySelector('input')
+    input.value = '3001'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(row.querySelector('button.rebuy').disabled).toBe(true)
+  })
+
+  it('shows nothing to rebuy when the wallet is empty', async () => {
+    mountRoom(tableWith([
+      seat('me', 'Alice', 0, { reserveChips: 0, walletChips: 0, buyIn: 10000 }),
+      seat('bob', 'Bob', 1500)
+    ]))
+    root.querySelector('.chip-manager-toggle').click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(root.querySelector('.bankroll-rebuy')).toBeNull()
+    expect(root.querySelector('.bankroll-summary').textContent).toContain('需要补码')
+  })
 })
 
 describe('starting the next hand', () => {

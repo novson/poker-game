@@ -39,3 +39,22 @@ export function topUpToMax(table, player) {
   if (bounds.maximum <= 0 || bounds.maximum < bounds.minimum) return 0
   return bounds.maximum
 }
+
+/**
+ * 追加带入建议金额：把比赛筹码（桌上 + 备用）补回到「一场默认比赛带入」的量，
+ * 至少补一个默认上桌；钱包不够就有多少补多少。钱包为空返回 0。
+ */
+export function suggestedRebuy(table, player) {
+  const wallet = Number(player?.walletChips) || 0
+  if (wallet <= 0) return 0
+  const session = (Number(player?.chips) || 0) + (Number(player?.reserveChips) || 0)
+  const target = Math.max(Number(table?.minBuyIn) || 0,
+    Math.min(Number(table?.defaultBuyIn) || 0, Number(table?.maxBuyIn) || 0))
+  const desired = Math.max(target, (Number(table?.totalChips) || target) - session)
+  return Math.min(wallet, desired)
+}
+
+export function canRebuyAmount(player, amount) {
+  const value = Number(amount) || 0
+  return Number.isInteger(value) && value > 0 && value <= (Number(player?.walletChips) || 0)
+}
