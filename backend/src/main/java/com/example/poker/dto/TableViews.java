@@ -28,7 +28,9 @@ public final class TableViews {
 
     /**
      * 座位视图。chips/reserveChips/totalChips 都是「本场比赛筹码」（桌上 / 比赛备用 / 两者之和），
-     * buyIn 是累计带入。walletChips/goldChips（钱包 / 账号总金币）只有本人看得到，别人拿到 null。
+     * buyIn 是累计带入。
+     * walletChips/goldChips（钱包 / 账号总金币）只有本人看得到，别人拿到 null；
+     * 而且只在两局之间（WAITING / SHOWDOWN）下发 —— 牌局进行中不暴露钱包金额。
      */
     public record PlayerView(UUID id, String nickname, int seat, int chips, int reserveChips, int totalChips,
                              int streetBet, int handBet,
@@ -87,6 +89,8 @@ public final class TableViews {
                             long serverTime) {
         public static TableView from(PokerTable table, UUID viewerId) {
             boolean showdown = table.phase() == GamePhase.SHOWDOWN;
+            // 钱包金额只在两局之间下发：牌局进行中不暴露钱包，避免被用来推断对手资金
+            boolean betweenHands = table.phase() == GamePhase.WAITING || showdown;
             List<PlayerView> playerViews = table.players().stream().map(player -> {
                 // 自己永远看得见；主动亮牌的人公开；真摊牌比过牌才自动亮（无人争抢获胜不替赢家亮）
                 boolean visible = player.id().equals(viewerId)
@@ -103,8 +107,8 @@ public final class TableViews {
                         player.leaving(), player.timedOut(),
                         player.squidMarkers(), table.squidId(player.id()), table.squidDebt(player.id()),
                         player.totalBuyIn(),
-                        player.id().equals(viewerId) ? player.walletChips() : null,
-                        player.id().equals(viewerId) ? player.goldChips() : null);
+                        betweenHands && player.id().equals(viewerId) ? player.walletChips() : null,
+                        betweenHands && player.id().equals(viewerId) ? player.goldChips() : null);
             }).toList();
             return new TableView(table.id(), table.name(), table.maxPlayers(), table.privateTable(),
                     table.totalChips(), table.minBuyIn(), table.defaultBuyIn(), table.maxBuyIn(),

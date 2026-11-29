@@ -112,6 +112,13 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
   **补码不能动钱包**。
 - **追加带入** `PokerTable.rebuy(playerId, amount)`：局间从钱包再拿一笔进比赛备用，`totalBuyIn += amount`。
   `POST /api/tables/{id}/chips/rebuy`，错误：「钱包金币不足」「必须大于 0」。
+- **钱包只在真缺钱时才露面**（2026-11-29 UX 收敛）：
+  - 后端：`TableViews.TableView.from()` 只在 `WAITING / SHOWDOWN` 给本人下发 `walletChips/goldChips`，
+    牌局进行中一律 null —— 对局中不暴露钱包金额。
+  - 前端：`chips.js` 的 `needsRebuy(table, player)` 是唯一判据 —— 桌上筹码 < `minBuyIn`
+    **且** 桌上 + 比赛备用也补不到 `minBuyIn` 才算真缺钱；备用还够就只需要「补码」。
+  - 筹码面板里**平时不显示钱包金额**；「追加带入」菜单只在 `needsRebuy` 为真且钱包有钱时才渲染。
+    `suggestedRebuy()` 同样先过 `needsRebuy`，不缺钱就返回 0。
 - **管理员改金币只动钱包**：`resetAccountBankroll()` → `PlayerState.replaceWallet(total)`，桌上与备用不变；
   总金币不够比赛筹码时钱包记 0。
 - 边池：按 `handBet` 分层取 unique level，逐层 `pot = (level - previous) × contributors`，每个 level 取贡献者中最大牌型者均分（余数按 `seat` 偏移分配）。
@@ -422,7 +429,7 @@ curl -X POST $B/api/tables \
 }
 ```
 
-> **`chips` 是桌上筹码，`reserveChips` 是比赛备用，`totalChips` 是两者之和（本场比赛筹码）。** `buyIn` 是累计带入；`walletChips`/`goldChips`（钱包 / 账号总金币）只有本人拿到值，别人是 null。
+> **`chips` 是桌上筹码，`reserveChips` 是比赛备用，`totalChips` 是两者之和（本场比赛筹码）。** `buyIn` 是累计带入；`walletChips`/`goldChips`（钱包 / 账号总金币）只有本人拿到值，别人是 null；**且只在两局之间（WAITING / SHOWDOWN）下发，牌局进行中为 null**。
 
 ```bash
 # 2. 公开桌：其他人加入

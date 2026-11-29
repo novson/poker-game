@@ -41,10 +41,32 @@ export function topUpToMax(table, player) {
 }
 
 /**
+ * 是不是真的需要从钱包追加带入。
+ *
+ * 追加带入只在「比赛筹码已经不够继续」时才需要：
+ * - 桌上筹码够最低带入 → 不需要
+ * - 桌上不够、但比赛备用还能补到最低带入 → 补码就行，不需要动钱包
+ * - 桌上不够、比赛备用也补不到最低带入 → 才需要从钱包追加
+ *
+ * 反过来，只要比赛筹码还没用完就不该露出钱包金额和「追加带入」菜单，
+ * 否则玩家会以为要把钱包里的钱也压进这一场。
+ */
+export function needsRebuy(table, player) {
+  if (!player) return false
+  const chips = Number(player?.chips) || 0
+  const reserve = Number(player?.reserveChips) || 0
+  const minimum = Number(table?.minBuyIn) || 0
+  if (chips >= minimum) return false
+  return chips + reserve < minimum
+}
+
+/**
  * 追加带入建议金额：把比赛筹码（桌上 + 备用）补回到「一场默认比赛带入」的量，
- * 至少补一个默认上桌；钱包不够就有多少补多少。钱包为空返回 0。
+ * 至少补一个默认上桌；钱包不够就有多少补多少。
+ * 不需要追加（比赛筹码还够用）或钱包为空时返回 0。
  */
 export function suggestedRebuy(table, player) {
+  if (!needsRebuy(table, player)) return 0
   const wallet = Number(player?.walletChips) || 0
   if (wallet <= 0) return 0
   const session = (Number(player?.chips) || 0) + (Number(player?.reserveChips) || 0)

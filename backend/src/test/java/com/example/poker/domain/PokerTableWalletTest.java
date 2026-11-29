@@ -51,6 +51,26 @@ class PokerTableWalletTest {
     }
 
     @Test
+    void hidesTheWalletDuringALiveHand() {
+        PlayerState alice = table.join(aliceAccount, "Alice", 10_000, 50_000);
+        PlayerState bob = table.join(UUID.randomUUID(), "Bob", null, 10_000);
+
+        table.start(alice.id());
+        // 牌局进行中：钱包 / 账号总金币不下发
+        TableViews.PlayerView mine = player(TableViews.TableView.from(table, alice.id()), alice.id());
+        assertThat(mine.walletChips()).isNull();
+        assertThat(mine.goldChips()).isNull();
+        // 桌上筹码这些照常下发（盲注已下注，totalChips 里也含这一笔）
+        assertThat(mine.chips()).isLessThan(2_000);
+        assertThat(mine.totalChips()).isLessThanOrEqualTo(10_000);
+
+        // 别的玩家看到的更不能有
+        TableViews.PlayerView theirs = player(TableViews.TableView.from(table, bob.id()), bob.id());
+        assertThat(theirs.walletChips()).isNull();
+        assertThat(theirs.goldChips()).isNull();
+    }
+
+    @Test
     void rebuysFromTheWalletBetweenHandsAndRaisesTheSettlementBaseline() {
         PlayerState alice = table.join(aliceAccount, "Alice", 10_000, 50_000);
         PlayerState bob = table.join(UUID.randomUUID(), "Bob", null, 10_000);

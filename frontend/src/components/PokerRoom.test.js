@@ -77,6 +77,45 @@ describe('追加带入（钱包 → 比赛筹码）', () => {
     expect(rebuyCalls).toEqual([10000])
   })
 
+  it('hides the wallet and the rebuy row while the session stack is still usable', async () => {
+    // 这场的钱还够用：钱包金额不露出，追加带入菜单也不出现
+    mountRoom(tableWith([
+      seat('me', 'Alice', 2000, { reserveChips: 8000, walletChips: 40000, buyIn: 10000 }),
+      seat('bob', 'Bob', 1500)
+    ]))
+    const summary = root.querySelector('.bankroll-summary').textContent
+    expect(summary).toContain('比赛筹码')
+    expect(summary).not.toContain('钱包')
+    expect(summary).not.toContain('需追加带入')
+
+    root.querySelector('.chip-manager-toggle').click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(root.querySelector('.bankroll-rebuy')).toBeNull()
+    expect(root.textContent).not.toContain('钱包')
+  })
+
+  it('hides the rebuy row when the reserve can still cover the minimum buy-in', async () => {
+    // 桌上空了但备用还有 5,000：补码就够，不需要动钱包
+    mountRoom(tableWith([
+      seat('me', 'Alice', 0, { reserveChips: 5000, walletChips: 40000, buyIn: 10000 }),
+      seat('bob', 'Bob', 1500)
+    ]))
+    expect(root.querySelector('.bankroll-summary').textContent).toContain('需要补码')
+    root.querySelector('.chip-manager-toggle').click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(root.querySelector('.bankroll-rebuy')).toBeNull()
+  })
+
+  it('never shows the wallet during a live hand', async () => {
+    mountRoom(tableWith([
+      seat('me', 'Alice', 2000, { reserveChips: 8000, walletChips: 40000, buyIn: 10000 }),
+      seat('bob', 'Bob', 1500)
+    ], { phase: 'FLOP' }))
+    expect(root.querySelector('.bankroll-bar')).toBeNull()
+    expect(root.textContent).not.toContain('钱包')
+    expect(root.textContent).not.toContain('追加带入')
+  })
+
   it('blocks a rebuy above the wallet and hides the row without wallet chips', async () => {
     mountRoom(tableWith([
       seat('me', 'Alice', 0, { reserveChips: 0, walletChips: 3000, buyIn: 10000 }),

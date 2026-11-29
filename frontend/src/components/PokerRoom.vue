@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PlayingCard from './PlayingCard.vue'
 import { createPokerAudio, readAudioPreferences, saveAudioPreferences, VOICE_EMOTES } from '../services/audio'
-import { canTopUpAmount, canRebuyAmount, suggestedTopUp, suggestedRebuy, topUpToMax } from '../services/chips'
+import { canTopUpAmount, canRebuyAmount, needsRebuy, suggestedTopUp, suggestedRebuy, topUpToMax } from '../services/chips'
 import { callAmount as getCallAmount, canAllIn, canAutoStartNextHand, canStart as getCanStart,
   minimumRaiseTo, playersNeedingTopUp, quickRaiseTo, shouldAutoOpenTopUp, showdownHoldRemaining,
   squidPenaltyPrompt, squidPenaltyPending, topUpWaitPrompt, validRaise } from '../services/rules'
@@ -97,6 +97,8 @@ const canCashOut = computed(() => {
 })
 // 追加带入：钱包里还有金币、且填的金额在 (0, 钱包] 之间
 const walletChips = computed(() => Number(me.value?.walletChips) || 0)
+// 比赛筹码真的不够继续了才需要动钱包（桌上不够最低带入、备用也补不回来）
+const rebuyNeeded = computed(() => needsRebuy(props.table, me.value))
 const canRebuy = computed(() => canRebuyAmount(me.value, rebuyAmount.value))
 const autoNextEligible = computed(() => canAutoStartNextHand(props.table, me.value, actionNow.value))
 // 别人都弃牌获胜时底牌默认不公开，赢家可以自己决定亮出来
@@ -761,8 +763,7 @@ onBeforeUnmount(() => {
         <span>桌上 <strong>{{ me.chips }}</strong></span>
         <span>备用 <strong>{{ me.reserveChips }}</strong></span>
         <span>比赛筹码 <strong>{{ me.totalChips }}</strong></span>
-        <span>钱包 <strong>{{ me.walletChips }}</strong></span>
-        <span v-if="me.chips < table.minBuyIn && !me.reserveChips && walletChips" class="bankroll-warning">需追加带入</span>
+        <span v-if="rebuyNeeded && walletChips" class="bankroll-warning">需追加带入</span>
         <span v-else-if="me.chips < table.minBuyIn" class="bankroll-warning">需要补码</span>
         <button class="chip-manager-toggle" type="button" :aria-expanded="chipManagerOpen"
           @click="chipManagerOpen = !chipManagerOpen">{{ chipManagerOpen ? '收起' : '管理筹码' }}</button>
@@ -775,10 +776,11 @@ onBeforeUnmount(() => {
         <button :disabled="busy || !connected || !canCashOut" @click="transfer('CASH_OUT')">回收</button>
         <button class="cash-all" :disabled="busy || !connected || !me.chips" @click="transfer('CASH_OUT', me.chips)">全部回收</button>
       </div>
-      <div v-if="chipManagerOpen && walletChips" class="bankroll-rebuy">
+      <!-- 追加带入只在「比赛筹码真的不够继续」时才出现：钱包有钱但这场的钱还够用时不该露出这个菜单 -->
+      <div v-if="chipManagerOpen && rebuyNeeded && walletChips" class="bankroll-rebuy">
         <label>追加金额<input v-model.number="rebuyAmount" type="number" min="1" :max="walletChips" step="1" @input="rebuyEdited = true" /></label>
         <button class="rebuy" :disabled="busy || !connected || !canRebuy" @click="submitRebuy">追加带入</button>
-        <small>从钱包再拿 {{ rebuyAmount }} 进比赛备用（累计带入 {{ me.buyIn }} → {{ me.buyIn + (canRebuy ? Number(rebuyAmount) : 0) }}），之后用「补码」拿到桌上。</small>
+        <small>钱包还有 {{ walletChips }}，追加 {{ rebuyAmount }} 进比赛备用（累计带入 {{ me.buyIn }} → {{ me.buyIn + (canRebuy ? Number(rebuyAmount) : 0) }}），之后用「补码」拿到桌上。</small>
       </div>
       <small v-if="chipManagerOpen">只可在两局之间调整；桌上需保持 {{ table.minBuyIn }}–{{ table.maxBuyIn }}，也可全部回收暂时停手。累计带入 {{ me.buyIn }}，本局试算按它算盈亏。</small>
       <small v-if="table.privateTable && me.chips < table.minBuyIn" class="top-up-reminder">桌上筹码低于最低带入 {{ table.minBuyIn }}，自动下一局已暂停；补码后会自动恢复。</small>

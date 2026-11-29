@@ -152,8 +152,9 @@ class AdminAccountTest {
         // 手牌进行中桌上筹码不动；比赛筹码也不动，钱包补足到 7,000
         assertThat(after.chips()).isEqualTo(before.chips());
         assertThat(after.reserveChips()).isEqualTo(before.reserveChips());
-        assertThat(after.goldChips()).isEqualTo(7_000);
-        assertThat(after.walletChips()).isEqualTo(7_000 - after.totalChips());
+        // 牌局进行中视图不暴露钱包金额（只有账号资料里能看到）
+        assertThat(after.walletChips()).isNull();
+        assertThat(after.goldChips()).isNull();
         assertThat(accounts.profile(alice.accountId(), alice.accountToken()).chips()).isEqualTo(7_000);
     }
 
