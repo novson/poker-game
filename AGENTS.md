@@ -148,6 +148,11 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
   就看到 10 秒自动开始倒计时，其他场景保留原提示。判断一律走
   `rules.showdownHoldRemaining(table, now)`，别在组件里直接比时间戳。
 - 无人争抢时 `showdownBestCards` 为空 → 不做赢牌高亮（公共牌都未必发全，不要事后补算 bestFive）。
+- **摊牌文案带牌型点数**（2026-12-15）：`domain/HandDescription.describe(HandValue, bestFive)` 生成
+  「三条 Q」「两对 A 和 9」「A 高顺子」「黑桃同花」这类描述，牌桌消息形如
+  「Alice 以三条 Q 赢得主池 120」。`HandCategory.label()` 只有类别名（「三条」），
+  单独用说不清是哪三条 —— 改文案时用 `HandDescription`，别退回 `category().label()`。
+  点数从 `HandValue.kickers()` 取（同花/同花顺的花色从最佳五张里取）。
 
 ### 3.4 认证三件套
 - **牌桌内**：`playerId + reconnectToken`（REST + STOMP 都用，挂在 URL 参数或 body）。
@@ -990,6 +995,28 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 
 ### 13.8 版本守卫不可绕过
 任何来源的 `TableView`（REST 返回、STOMP 触发的刷新、乐观更新）都要经 `applyTable()` → `shouldApplyTable()` 版本比对，否则迟到的旧响应会**覆盖**新状态。
+
+### 13.9 移动端座位是绝对定位在牌桌外侧的（2026-12-15 修）
+**症状**：手机（≤560px）上六人桌的底牌被压成 15px 宽并跑到座位另一侧，牌桌右侧溢出屏幕。
+**根因**：两处对「可用宽度」的理解不一致 ——
+- `PokerRoom.vue` 用 `ResizeObserver` 的 `entry.contentRect` 算 `roomLayout(width, height, compact)`，
+  **contentRect 不含 padding**；
+- CSS 里 `.seat-1/2 { left:-16px }`、`.seat-4/5 { right:-16px }`，座位绝对定位在牌桌**外侧**，
+  探出量必须由 `roomLayout` 的 `sideSpace` 预留。
+移动端 `.table-stage` 原本左右 padding 38px，被 contentRect 排除在可用宽度之外，
+于是 JS 算出的场景装不下座位探出量 → 牌桌被推出屏幕、牌被 flex 压扁。
+**修法**（三处必须一起改）：移动端 `.table-stage` padding 左右降到 4px（横向空间统一交给
+`roomLayout.sideSpace` 管）；`roomLayout.js` 的 compact `sideSpace` 76 → 92（大于 2×探出量）；
+移动端座位外扩收窄到 16px。改任一处都要重测 320/360/390/414 四个宽度。
+**回归测试**：`services/roomLayout.test.js` 里「leaves room for the seats that stick out beside the table on phones」。
+
+### 13.10 Chrome headless 截图的视口骗人（Windows）
+`chrome --headless --window-size=390,844 --screenshot` 在 Windows 上**实际视口被强制成 504px**，
+输出图像却是 390px —— 相当于「按 504 布局渲染、裁掉右侧 114px」。
+看到「右侧被切」很可能只是这个假象，**别直接当 bug 改**。
+**正确测法**：页面里塞一个 390×844 的 `<iframe src="/">`（同源，媒体查询按 iframe 宽度生效），
+用 `frame.contentDocument` 量 `getBoundingClientRect()`，把结果渲染成大号文字再截图读。
+本项目的排查脚本在 `.workbuddy/`（gitignore）。
 
 ### 13.8.1 生产由 systemd 托管：重启一律用 `systemctl`
 服务器上装了 `poker-game.service`（`enabled` + `active`），**不要**再手动 `runuser ... nohup java -jar` 去起：
