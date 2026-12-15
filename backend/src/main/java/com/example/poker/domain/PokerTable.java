@@ -729,7 +729,7 @@ public final class PokerTable {
                 String names = winners.stream().map(PlayerState::nickname).reduce((a, b) -> a + "、" + b).orElse("");
                 // 牌型带上点数：「三条 Q」比「三条」信息量高得多，玩家能看清输赢在哪
                 String hand = HandDescription.describe(best, bestFive(winners.get(0)));
-                results.add(names + " 以" + hand + "赢得" + label + " " + amount);
+                results.add(names + " 以" + hand + " 赢得" + label + " " + amount);
             }
             previous = level;
         }
