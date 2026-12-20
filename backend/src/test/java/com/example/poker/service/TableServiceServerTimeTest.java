@@ -24,9 +24,9 @@ class TableServiceServerTimeTest {
         AccountService accounts = new AccountService(new ObjectMapper().findAndRegisterModules(), settings,
                 directory.resolve("accounts.json"));
         TableService service = new TableService(mock(SimpMessagingTemplate.class), settings, accounts);
+        long before = System.currentTimeMillis();
         var alice = service.create("时钟桌", "Alice", 3, false, 0, 2_000);
 
-        long before = System.currentTimeMillis();
         TableViews.TableView view = alice.table();
         long after = System.currentTimeMillis();
 

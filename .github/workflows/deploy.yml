@@ -73,7 +73,7 @@ jobs:
           MODE: ${{ github.event_name == 'push' && 'auto' || inputs.scope || 'check' }}
         run: |
           scope=$(bash .github/scripts/scope.sh "$MODE" "$BASE")
-          if [[ "$MODE" == auto && "$BASE" == a4d54412cf73e63dbc5dea607ab959feab06d2bc ]]; then scope=both; fi
+          if [[ "$MODE" == auto && "$BASE" == 604e397c3d6961e95cf244fda932d99804541840 ]]; then scope=both; fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
         with:
@@ -147,7 +147,7 @@ jobs:
           cd "$1"
           trap 'rm -rf -- "$1"' EXIT
           tar -xzf release.tgz
-          if [[ "${{ github.event_name }}" == push && "${{ github.event.before }}" == a4d54412cf73e63dbc5dea607ab959feab06d2bc && "${{ github.run_attempt }}" == 1 ]]; then
+          if [[ "${{ github.event_name }}" == push && "${{ github.event.before }}" == 604e397c3d6961e95cf244fda932d99804541840 && "${{ github.run_attempt }}" == 1 ]]; then
             export CLOSE_FINISHED_ONCE=1
           fi
           bash release.sh "$2" "$3"
