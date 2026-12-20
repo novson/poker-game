@@ -3,10 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, h } from 'vue'
 import App from './App.vue'
 import { api } from './services/api'
+import { watchTable } from './services/socket'
 
 vi.mock('./services/api', () => ({ api: {
   settings: vi.fn(), listTables: vi.fn(), accountProfile: vi.fn(), activeAccountSeat: vi.fn(),
-  reconnect: vi.fn(), getTable: vi.fn(), start: vi.fn(), leave: vi.fn()
+  reconnect: vi.fn(), getTable: vi.fn(), advice: vi.fn(), start: vi.fn(), leave: vi.fn()
 } }))
 vi.mock('./services/socket', () => ({ watchTable: vi.fn(() => () => {}) }))
 vi.mock('./components/PokerRoom.vue', () => ({ default: {
@@ -53,4 +54,40 @@ it('clears the saved seat and returns to the lobby after settled departure', asy
   expect(root.querySelector('[data-testid="room"]')).toBeNull()
   expect(localStorage.getItem('poker.session')).toBeNull()
   expect(root.querySelector('[role="status"]').textContent).toContain('已结算离桌')
+})
+
+it('requests advice only on the human turn and skips duplicate AI updates', async () => {
+  const change = watchTable.mock.calls[0][1]
+  const training = { ...table, phase: 'FLOP', privateTable: true, version: 2,
+    players: [{ id: 'p' }, { id: 'ai', ai: true, currentTurn: true }] }
+  api.getTable.mockResolvedValue(training)
+  change(2)
+  await settle()
+  expect(api.advice).not.toHaveBeenCalled()
+  api.getTable.mockClear()
+  change(2)
+  expect(api.getTable).not.toHaveBeenCalled()
+  api.getTable.mockResolvedValue({ ...training, version: 3, players: [{ id: 'p', currentTurn: true }] })
+  change(3)
+  await settle()
+  change()
+  await settle()
+  expect(api.advice).toHaveBeenCalledTimes(1)
+})
+
+it('requires fresh data after reconnecting even if a fallback poll succeeded', async () => {
+  const [, change, status] = watchTable.mock.calls[0]
+  const room = () => root.querySelector('[data-testid="room"]')
+  status(false)
+  change()
+  await settle()
+  status(true)
+  await settle()
+  expect(room().getAttribute('connected')).toBe('false')
+  change()
+  await settle()
+  expect(room().getAttribute('connected')).toBe('true')
+  window.dispatchEvent(new Event('online'))
+  await settle()
+  expect(room().getAttribute('connected')).toBe('true')
 })

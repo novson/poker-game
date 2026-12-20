@@ -16,6 +16,7 @@ public final class Deck {
         Collections.shuffle(cards, new SecureRandom());
     }
 
+    @java.beans.ConstructorProperties("cards")
     Deck(List<Card> cards) {
         this.cards.addAll(cards);
     }

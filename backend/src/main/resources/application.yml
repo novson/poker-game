@@ -22,4 +22,5 @@ poker:
   admin-token: ${POKER_ADMIN_TOKEN:}
   settings-file: ${POKER_SETTINGS_FILE:}
   accounts-file: ${POKER_ACCOUNTS_FILE:}
+  database-file: ${POKER_DATABASE_FILE:}
 

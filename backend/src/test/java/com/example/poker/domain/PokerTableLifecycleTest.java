@@ -231,6 +231,23 @@ class PokerTableLifecycleTest {
         }
     }
 
+    @Test
+    void recoveryKeepsLongerTurnsAndProvidesGraceForExpiredTurns() {
+        var host = table.join("Alice");
+        table.join("Bob");
+        table.start(host.id());
+        long deadline = table.actionDeadlineEpochMillis();
+        clock.advance(2);
+        table.resumeAfterRestart();
+        assertThat(table.actionDeadlineEpochMillis()).isEqualTo(deadline);
+        clock.advance(60);
+        table.resumeAfterRestart();
+        clock.advance(9);
+        assertThat(table.expireTurn(clock.instant())).isFalse();
+        clock.advance(1);
+        assertThat(table.expireTurn(clock.instant())).isTrue();
+    }
+
     private static final class MutableClock extends Clock {
         private Instant now = Instant.parse("2026-09-12T00:00:00Z");
         void advance(long seconds) { now = now.plusSeconds(seconds); }

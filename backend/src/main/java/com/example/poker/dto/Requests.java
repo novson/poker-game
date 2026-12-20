@@ -1,6 +1,7 @@
 package com.example.poker.dto;
 
 import com.example.poker.domain.ActionType;
+import com.example.poker.domain.AiProfile;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -42,7 +43,7 @@ public final class Requests {
             /** 一轮里桌上总共发多少个鱿鱼标记（2–60）。 */
             @Min(2) @Max(60) Integer squidMarkerCount,
             /** 鱿鱼赔付：给每个有标记的玩家赔多少个 BB（1–100）。 */
-            @Min(1) @Max(100) Integer squidPenaltyBigBlinds) {}
+            @Min(1) @Max(100) Integer squidPenaltyBigBlinds, AiProfile aiProfile) {}
 
     /** buyIn 是「本场比赛带入」（不低于该桌最低带入、不超过账号金币），不是上桌金额；省略则取默认比赛带入。 */
     public record JoinTable(@NotBlank @Size(max = 16) String nickname,

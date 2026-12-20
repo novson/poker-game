@@ -212,7 +212,7 @@ describe('鱿鱼游戏', () => {
           { squidId: 'bob', squid: 'Bob', recipientId: 'me', recipient: 'Alice',
             amount: 60, paid: 60, outstanding: 0, settled: true },
           { squidId: 'bob', squid: 'Bob', recipientId: 'carol', recipient: 'Carol',
-            amount: 60, paid: 60, outstanding: 0, settled: true }
+            amount: 60, paid: 40, waived: 20, outstanding: 0, settled: true }
         ]
       })
     }))
@@ -229,6 +229,8 @@ describe('鱿鱼游戏', () => {
     expect(rows[0].textContent).toContain('60 筹码')
     expect(rows[0].textContent).toContain('已赔付')
     expect(rows[1].textContent).toContain('Carol')
+    expect(rows[1].textContent).toContain('实赔 40，免除 20')
+    expect(rows[1].textContent).not.toContain('已赔付')
   })
 
   it('shows the outstanding amount while the penalty is not settled', async () => {

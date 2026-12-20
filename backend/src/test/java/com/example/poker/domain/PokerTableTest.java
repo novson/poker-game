@@ -1,5 +1,6 @@
 package com.example.poker.domain;
 
+import com.example.poker.dto.TableViews;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -9,6 +10,59 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PokerTableTest {
     @Test
+    void derivesCurrentHandOnlyForTheViewerAfterTheFlop() {
+        PokerTable table = new PokerTable(UUID.randomUUID(), "测试桌", 6, 2000, 10, 20);
+        var alice = table.join("Alice");
+        var bob = table.join("Bob");
+        table.start(alice.id());
+        assertThat(TableViews.TableView.from(table, alice.id()).myHandCategory()).isNull();
+        table.act(alice.id(), ActionType.CALL, null);
+        table.act(bob.id(), ActionType.CHECK, null);
+        var cards = new java.util.ArrayList<>(alice.holeCards());
+        cards.addAll(table.communityCards());
+        var view = TableViews.TableView.from(table, alice.id());
+        assertThat(view.myHandCategory()).isEqualTo(HandEvaluator.bestOf(cards).category().label());
+        assertThat(view.players().get(1).cards()).containsExactly("??", "??");
+        assertThat(TableViews.TableView.from(table, table.join("Late").id()).myHandCategory()).isNull();
+    }
+
+    @Test
+    void sharesOnlyCompletedPublicEventsWithParticipantsUntilNextResult() {
+        PokerTable table = new PokerTable(UUID.randomUUID(), "测试桌", 6, 2000, 10, 20);
+        var alice = table.join("Alice");
+        var bob = table.join("Bob");
+        table.start(alice.id());
+        var late = table.join("Late");
+        assertThat(table.lastHandFor(alice.id())).isNull();
+        table.expireTurn(java.time.Instant.ofEpochMilli(table.actionDeadlineEpochMillis()));
+        var review = table.lastHandFor(bob.id());
+        assertThat(review.events()).extracting("text").containsExactly(
+                "Alice 小盲 10", "Bob 大盲 20", "超时自动 · Alice 弃牌");
+        assertThat(table.lastHandFor(late.id())).isNull();
+        table.start(alice.id());
+        assertThat(table.lastHandFor(alice.id())).isEqualTo(review);
+        while (table.currentPlayer() != null) table.act(table.currentPlayer().id(), ActionType.FOLD, null);
+        assertThat(table.lastHandFor(late.id()).handNumber()).isEqualTo(2);
+    }
+
+    @Test
+    void shortStackCannotCountUnreachableChipsInCallOdds() {
+        PokerTable table = new PokerTable(UUID.randomUUID(), "测试桌", 6, 2000, 10, 20);
+        var button = table.join("Button");
+        var small = table.join("Small", 100);
+        var big = table.join("Big");
+        table.start(button.id());
+        table.act(button.id(), ActionType.RAISE, 500);
+        assertThat(table.contestablePot(small.id())).isEqualTo(130);
+        assertThat(table.contestablePot(big.id())).isEqualTo(530);
+        assertThat(table.pots()).containsExactly(530);
+        table.act(small.id(), ActionType.ALL_IN, null);
+        assertThat(table.pots()).containsExactly(620);
+        table.act(big.id(), ActionType.CALL, null);
+        assertThat(table.pots()).containsExactly(300, 800);
+    }
+
+    @Test
     void startsHeadsUpHandAndPostsBlinds() {
         PokerTable table = new PokerTable(UUID.randomUUID(), "测试桌", 6, 2_000, 10, 20);
         PlayerState alice = table.join("Alice");
@@ -16,6 +70,7 @@ class PokerTableTest {
         table.start(alice.id());
         assertThat(table.phase()).isEqualTo(GamePhase.PRE_FLOP);
         assertThat(table.pot()).isEqualTo(30);
+        assertThat(table.pots()).containsExactly(30);
         assertThat(table.players()).allMatch(player -> player.holeCards().size() == 2);
         assertThat(table.currentTurnSeat()).isEqualTo(table.dealerSeat());
         assertThat(table.actionDeadlineEpochMillis()).isGreaterThan(System.currentTimeMillis());

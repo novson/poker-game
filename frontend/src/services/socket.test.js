@@ -15,6 +15,16 @@ beforeEach(() => {
 })
 
 describe('table events', () => {
+  it('passes the update version but always requests a full refresh on reconnect', () => {
+    const change = vi.fn()
+    watchTable('a', change)
+    const client = transport.clients[0]
+    client.options.onConnect()
+    client.receive({ version: 8 })
+    client.options.onConnect()
+    expect(change.mock.calls).toEqual([[], [8], []])
+  })
+
   it('closes a deleted room without another REST refresh or reconnect', () => {
     const change = vi.fn(), status = vi.fn(), event = vi.fn(), closed = vi.fn()
     watchTable('a', change, status, event, closed)

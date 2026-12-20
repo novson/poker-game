@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, reactive, nextTick } from 'vue'
 import PokerRoom from './PokerRoom.vue'
 
 function seat(id, nickname, chips, extra = {}) {
@@ -18,11 +18,12 @@ function tableWith(players, extra = {}) {
     canSettle: false, settlementOpen: false, settlement: null, players, ...extra }
 }
 
-let app, root, started, chipCalls, seatCalls, rebuyCalls
+let actions, app, root, started, chipCalls, seatCalls, rebuyCalls
 
 function mountRoom(table, playerId = 'me') {
   root = document.createElement('div')
   document.body.append(root)
+  actions = []
   started = []
   chipCalls = []
   seatCalls = []
@@ -30,6 +31,7 @@ function mountRoom(table, playerId = 'me') {
   app = createApp({
     render: () => h(PokerRoom, {
       table, playerId, busy: false, connected: true, refreshing: false,
+      onAction: value => actions.push(value),
       onStart: () => started.push(true),
       onChips: (type, amount) => chipCalls.push({ type, amount }),
       onChangeSeat: (seat) => seatCalls.push(seat),
@@ -314,4 +316,124 @@ describe('changing seats', () => {
     expect(emptySeats.length).toBeGreaterThan(0)
     emptySeats.forEach(button => expect(button.disabled).toBe(true))
   })
+})
+
+describe('AI 逐个行动', () => {
+  it('shows the thinking seat and previous bet without a human countdown', () => {
+    mountRoom(tableWith([
+      seat('me', 'Alice', 2000),
+      seat('b', '小河', 1940, { seat: 1, ai: true, streetBet: 60 }),
+      seat('c', '阿福', 1980, { seat: 2, ai: true, currentTurn: true })
+    ], { privateTable: true, phase: 'FLOP', lastAiAction: { playerId: 'b', label: '加注至 60' } }))
+    expect(root.querySelector('.seat.active .ai-thinking')).not.toBeNull()
+    expect(root.querySelector('.ai-action').textContent).toBe('加注至 60')
+    expect(root.querySelector('.status-copy').textContent).toContain('阿福 正在思考')
+    expect(root.querySelector('.action-clock')).toBeNull()
+    expect(root.querySelector('.actions')).toBeNull()
+  })
+})
+
+describe('全押确认', () => {
+  function setup(bet = 20) {
+    const table = reactive(tableWith([seat('me', 'Alice', 50, { currentTurn: true, streetBet: 10 }),
+      seat('bob', 'Bob', 900, { seat: 1 })], { phase: 'FLOP', currentBet: bet, pot: 300 }))
+    mountRoom(table)
+    const dialog = root.querySelector('dialog')
+    dialog.showModal = () => { dialog.open = true }
+    dialog.close = () => { dialog.open = false }
+    return { table, dialog }
+  }
+
+  it.each([['.all-in-button', 20], ['.quick-raises button', 20], ['.action-call', 100]])(
+    'requires confirmation for %s', (selector, bet) => {
+      const { dialog } = setup(bet)
+      root.querySelector(selector).click()
+      expect(dialog.open).toBe(true)
+      expect(actions).toEqual([])
+      dialog.querySelector('button').click()
+      expect(dialog.open).toBe(false)
+      expect(actions).toEqual([])
+      root.querySelector(selector).click()
+      dialog.querySelector('.confirm-all-in').click()
+      expect(actions).toEqual([{ type: 'ALL_IN', raiseTo: null }])
+    })
+
+  it('drops pending custom all-in after a table update', async () => {
+    const { dialog, table } = setup()
+    root.querySelector('.custom-raise-toggle').click()
+    await nextTick()
+    const input = root.querySelector('.raise-input input')
+    input.value = '60'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    root.querySelector('.custom-raise-confirm').click()
+    expect(dialog.open).toBe(true)
+    table.version++
+    await nextTick()
+    expect(dialog.open).toBe(false)
+    dialog.querySelector('.confirm-all-in').click()
+    expect(actions).toEqual([])
+  })
+
+  it('dismisses confirmation when the turn expires', async () => {
+    const { dialog, table } = setup()
+    root.querySelector('.all-in-button').click()
+    table.actionDeadline = 1
+    await nextTick()
+    expect(dialog.open).toBe(false)
+    expect(actions).toEqual([])
+  })
+
+  it('keeps ordinary calls immediate', () => {
+    setup()
+    root.querySelector('.action-call').click()
+    expect(actions).toEqual([{ type: 'CALL', raiseTo: null }])
+  })
+})
+
+it('shows the completed hand and closes it before my next action', async () => {
+  const table = reactive(tableWith([seat('me', 'Alice', 1000)], {
+    lastHand: { handNumber: 1, pot: 30, result: 'Bob 赢得 30',
+      events: [{ street: '翻牌前', text: 'Alice 弃牌', pot: 30 }] }
+  }))
+  mountRoom(table)
+  const review = root.querySelector('.hand-review')
+  review.showModal = () => { review.open = true }
+  review.close = () => { review.open = false }
+  root.querySelector('.review-open').click()
+  expect(review.open).toBe(true)
+  expect(review.textContent).toContain('Bob 赢得 30')
+  expect(review.querySelector('li').textContent).toContain('Alice 弃牌')
+  table.phase = 'PRE_FLOP'
+  table.players[0].currentTurn = true
+  await nextTick()
+  expect(review.open).toBe(false)
+  expect(root.querySelector('.review-open')).toBeNull()
+})
+
+it('previews the incremental cost and adjusts by a blind without sending a bet', async () => {
+  mountRoom(tableWith([seat('me', 'Alice', 100, { currentTurn: true, streetBet: 10 })],
+    { phase: 'TURN', currentBet: 20, myHandCategory: '两对' }))
+  expect(root.querySelector('.my-hand').textContent).toBe('两对')
+  root.querySelector('.custom-raise-toggle').click()
+  await nextTick()
+  root.querySelector('[aria-label="增加一个大盲"]').click()
+  await nextTick()
+  expect(root.querySelector('.raise-editor small').textContent).toContain('再投 50 · 剩余 50')
+  const slider = root.querySelector('.raise-slider input')
+  slider.value = '85'
+  slider.dispatchEvent(new Event('input'))
+  await nextTick()
+  expect(root.querySelector('.raise-editor small').textContent).toContain('再投 75 · 剩余 25')
+  expect(actions).toEqual([])
+  root.querySelector('.custom-raise-confirm').click()
+  expect(actions).toEqual([{ type: 'RAISE', raiseTo: 85 }])
+})
+
+it('hides custom bets for a short all-in and still offers a call', () => {
+  mountRoom(tableWith([seat('me', 'Alice', 30, { currentTurn: true })],
+    { phase: 'TURN', currentBet: 20 }))
+  expect(root.querySelector('.custom-raise-toggle')).toBeNull()
+  expect(root.querySelector('.all-in-button').disabled).toBe(false)
+  expect(root.querySelector('.action-call').textContent).toContain('跟注 20')
 })

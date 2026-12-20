@@ -1,12 +1,15 @@
 package com.example.poker.dto;
 
+import com.example.poker.domain.AiProfile;
 import com.example.poker.domain.Card;
 import com.example.poker.domain.GamePhase;
+import com.example.poker.domain.HandEvaluator;
 import com.example.poker.domain.PlayerState;
 import com.example.poker.domain.PokerTable;
 import com.example.poker.domain.SettlementCalculator;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,7 +37,7 @@ public final class TableViews {
      */
     public record PlayerView(UUID id, String nickname, int seat, int chips, int reserveChips, int totalChips,
                              int streetBet, int handBet,
-                             String status, boolean ai, boolean dealer, boolean currentTurn, boolean canRaise,
+                             String status, boolean ai, AiProfile.Style aiStyle, boolean dealer, boolean currentTurn, boolean canRaise,
                              boolean winner, List<String> bestCards, List<String> cards,
                              boolean leaving, boolean timedOut,
                              int squidMarkers, boolean squidId, int squidDebt,
@@ -51,7 +54,7 @@ public final class TableViews {
 
     /** 一笔鱿鱼赔付明细：某个鱿鱼赔给某个玩家多少罚金。 */
     public record SquidSettlement(UUID squidId, String squid, UUID recipientId, String recipient,
-                                  int amount, int paid, int outstanding, boolean settled) {}
+                                  int amount, int paid, int waived, int outstanding, boolean settled) {}
 
     /** 本局试算里一个人的账面：累计带入（bankroll，只含带上桌的）、当前比赛筹码、整场盈亏。 */
     public record SettlementPlayer(UUID id, String nickname, boolean ai, boolean owner,
@@ -83,10 +86,22 @@ public final class TableViews {
                             List<String> communityCards, List<PlayerView> players, long version,
                             long showdownHoldUntil, boolean canShowCards, boolean isOwner,
                             boolean settlementOpen, boolean canSettle, SettlementView settlement,
-                            SquidView squid,
+                            SquidView squid, PokerTable.AiAction lastAiAction, PokerTable.HandReview lastHand, AiProfile aiProfile,
+                            String myHandCategory,
                             // 服务端当前时刻（epoch ms）。客户端用它校准自己的时钟，
                             // 否则客户端时钟不准时行动倒计时与结果保留窗口都会算错。
                             long serverTime) {
+        private static String viewerCategory(PokerTable table, UUID viewerId) {
+            if (table.communityCards().size() < 3) return null;
+            return table.players().stream()
+                    .filter(p -> p.id().equals(viewerId) && p.holeCards().size() == 2)
+                    .map(p -> {
+                        var cards = new ArrayList<>(table.communityCards());
+                        cards.addAll(p.holeCards());
+                        return HandEvaluator.bestOf(cards).category().label();
+                    }).findFirst().orElse(null);
+        }
+
         public static TableView from(PokerTable table, UUID viewerId) {
             boolean showdown = table.phase() == GamePhase.SHOWDOWN;
             // 钱包金额只在两局之间下发：牌局进行中不暴露钱包，避免被用来推断对手资金
@@ -101,7 +116,8 @@ public final class TableViews {
                 return new PlayerView(player.id(), player.nickname(), player.seat(), player.chips(),
                         player.reserveChips(), player.totalChips(),
                         player.streetBet(), player.handBet(), player.status().name(),
-                        player.ai(), player.seat() == table.dealerSeat(), player.seat() == table.currentTurnSeat(),
+                        player.ai(), player.ai() ? table.aiProfile().forSeat(player.seat()).style() : null,
+                        player.seat() == table.dealerSeat(), player.seat() == table.currentTurnSeat(),
                         player.raiseAllowed(), table.showdownWinner(player.id()),
                         table.showdownBestCards(player.id()).stream().map(Card::toString).toList(), cards,
                         player.leaving(), player.timedOut(),
@@ -121,8 +137,9 @@ public final class TableViews {
                     table.isOwner(viewerId),
                     table.settlementOpen(), table.canSettle(viewerId),
                     table.settlementOpen() ? SettlementView.from(table.settlementPlan()) : null,
-                    squidView(table),
-                    System.currentTimeMillis());
+                    squidView(table), table.lastAiAction(), table.lastHandFor(viewerId),
+                    table.privateTable() ? table.aiProfile() : null,
+                    viewerCategory(table, viewerId), System.currentTimeMillis());
         }
 
         private static SquidView squidView(PokerTable table) {
@@ -136,7 +153,7 @@ public final class TableViews {
                     .map(obligation -> new SquidSettlement(obligation.squidId(),
                             nicknameOf(table, obligation.squidId()),
                             obligation.recipientId(), nicknameOf(table, obligation.recipientId()),
-                            obligation.total(), obligation.paid(), obligation.amount(), obligation.settled()))
+                            obligation.total(), obligation.paid(), obligation.waived(), obligation.amount(), obligation.settled()))
                     .toList();
             return new SquidView(true, table.squidMarkerTotal(), table.squidMarkersRemaining(),
                     table.squidPenaltyBigBlinds(), table.squidPenaltyAmount(), table.squidRound(),

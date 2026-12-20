@@ -17,6 +17,20 @@ describe('table synchronization', () => {
     expect(tableExitMessage({ code: 'TABLE_CLOSED' })).toContain('关闭')
   })
 
+  it('discards a poll started before reconnect and applies the new snapshot', async () => {
+    let resolveOld
+    const load = vi.fn().mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+      .mockResolvedValue({ version: 8 })
+    const onTable = vi.fn()
+    const refresh = createTableRefresh({ load, onTable, onError: vi.fn() })
+    const pending = refresh.request()
+    refresh.invalidate()
+    refresh.request()
+    resolveOld({ version: 7 })
+    await pending
+    expect(onTable.mock.calls).toEqual([[{ version: 8 }]])
+  })
+
   it('coalesces pushes while loading and drops a late result after leaving', async () => {
     const resolvers = []
     const load = vi.fn(() => new Promise(resolve => resolvers.push(resolve)))

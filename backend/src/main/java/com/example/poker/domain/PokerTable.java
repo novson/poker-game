@@ -30,9 +30,45 @@ public final class PokerTable {
     private final Instant createdAt = Instant.now();
     private final List<PlayerState> players = new ArrayList<>();
     private final List<Card> communityCards = new ArrayList<>(5);
-    private final Supplier<Deck> deckFactory;
-    private Clock clock = Clock.systemUTC();
+    private final transient Supplier<Deck> deckFactory;
+    private transient Clock clock = Clock.systemUTC();
     private long version;
+    private AiProfile aiProfile = AiProfile.DEFAULT;
+
+    public AiProfile aiProfile() { return aiProfile; }
+
+    public synchronized void configureAi(AiProfile profile) {
+        if (!privateTable || !players.isEmpty()) throw new IllegalStateException("只能在私人桌入座前设置 AI");
+        aiProfile = profile == null ? AiProfile.DEFAULT : profile;
+    }
+
+    public record AiAction(UUID playerId, String label) {}
+    private AiAction lastAiAction;
+    public AiAction lastAiAction() { return lastAiAction; }
+
+    public boolean aiReady(Instant now) {
+        if (!privateTable || turnStartedAt == null) return false;
+        var actor = currentPlayer();
+        return actor != null && actor.ai() && !now.isBefore(turnStartedAt.plusMillis(750));
+    }
+
+    // Only public events from the most recently completed hand go to seated participants.
+    public record HandEvent(String street, String text, int pot) {}
+    public record HandReview(long handNumber, List<HandEvent> events, int pot, String result) {
+        public HandReview { events = List.copyOf(events); }
+    }
+    private final List<HandEvent> handEvents = new ArrayList<>();
+    private final Set<UUID> reviewParticipants = new HashSet<>();
+    private HandReview lastHand;
+
+    public HandReview lastHandFor(UUID viewerId) {
+        return reviewParticipants.contains(viewerId) ? lastHand : null;
+    }
+
+    private void recordEvent(String text) {
+        handEvents.add(new HandEvent(phase.label(), text, pot));
+    }
+
     private Deck deck;
     private GamePhase phase = GamePhase.WAITING;
     private int dealerSeat = -1;
@@ -50,6 +86,7 @@ public final class PokerTable {
     // 本手是不是「比牌摊牌」：只有比过牌才自动亮牌，无人争抢获胜不该替赢家亮牌
     private boolean comparedShowdown;
     private long showdownHoldUntil;
+    private final Map<UUID, Integer> handStartingBuyIns = new HashMap<>();
     private final Map<UUID, Integer> handStartingTotals = new HashMap<>();
     private UUID ownerPlayerId;
     private boolean settlementOpen;
@@ -87,6 +124,9 @@ public final class PokerTable {
     private String squidNotice = "";
     /** 本轮鱿鱼判定已经完成（标记发完、赔付已判定），等下一局开始才重置。 */
     private boolean squidRoundResolved;
+
+    // Private constructor for the field-only checkpoint codec.
+    private PokerTable() { this(null, null, 2, 100, 1, 2); }
 
     public PokerTable(UUID id, String name, int maxPlayers, int startingChips, int smallBlind, int bigBlind) {
         this(id, name, maxPlayers, startingChips, 1, startingChips, startingChips,
@@ -147,6 +187,12 @@ public final class PokerTable {
 
     public synchronized void requestLeave(UUID playerId, UUID reconnectToken) {
         authenticate(playerId, reconnectToken).requestLeave();
+    }
+
+    // Resolve transfers while both parties are present, before the account snapshot.
+    public synchronized void settleDepartingDebts() {
+        if (phase == GamePhase.WAITING || phase == GamePhase.SHOWDOWN)
+            players.stream().filter(PlayerState::leaving).forEach(this::settleSquidDebtBeforeLeaving);
     }
 
     // Called only after the service persists the final balances and hand records.
@@ -210,12 +256,19 @@ public final class PokerTable {
         message = message + "；" + player.nickname() + " 已离桌，未结清的鱿鱼赔付已按可用筹码处理";
     }
 
+    /** Give a reconnecting player at least ten seconds, preserving longer remaining turns. */
+    public synchronized void resumeAfterRestart() {
+        Instant now = clock.instant();
+        if (turnStartedAt != null && actionDeadlineEpochMillis() < now.plusSeconds(10).toEpochMilli())
+            turnStartedAt = now.minusSeconds(ACTION_TIME_SECONDS - 10);
+    }
+
     public synchronized boolean expireTurn(Instant now) {
         PlayerState player = currentPlayer();
         if (player == null || player.ai() || player.status() != PlayerStatus.ACTIVE
                 || turnStartedAt == null || now.toEpochMilli() < actionDeadlineEpochMillis()) return false;
         ActionType action = callAmount(player.id()) == 0 ? ActionType.CHECK : ActionType.FOLD;
-        act(player.id(), action, null);
+        act(player.id(), action, null, true);
         player.markTimedOut();
         message = player.nickname() + (action == ActionType.CHECK ? " 超时自动过牌 · " : " 超时自动弃牌 · ") + message;
         return true;
@@ -305,6 +358,12 @@ public final class PokerTable {
         PlayerState player = requirePlayer(playerId);
         return handStartingTotals.getOrDefault(playerId, player.totalChips());
     }
+    public int handNet(PlayerState player) {
+        // A rebuy can fund a late squid payment but is never winnings.
+        return player.totalChips() - handStartingTotal(player.id())
+                - (player.totalBuyIn() - handStartingBuyIns.get(player.id()));
+    }
+
     public boolean participatedInHand(UUID playerId) { return handStartingTotals.containsKey(playerId); }
     public String handResult(UUID playerId) {
         requirePlayer(playerId);
@@ -313,16 +372,18 @@ public final class PokerTable {
 
     public synchronized List<Integer> pots() {
         if (pot == 0) return List.of();
-        List<Integer> levels = players.stream().map(PlayerState::handBet).filter(value -> value > 0)
-                .distinct().sorted().toList();
+        // Only a capped all-in separates pots. Different blind amounts and pending calls do not.
+        List<Integer> caps = players.stream().filter(p -> p.status() == PlayerStatus.ALL_IN)
+                .map(PlayerState::handBet).filter(value -> value > 0).distinct().sorted().toList();
         List<Integer> result = new ArrayList<>();
-        int previous = 0;
-        for (int level : levels) {
-            int contributors = (int) players.stream().filter(player -> player.handBet() >= level).count();
-            int amount = (level - previous) * contributors;
-            if (amount > 0) result.add(amount);
-            previous = level;
+        int allocated = 0;
+        for (int cap : caps) {
+            if (players.stream().filter(p -> p.handBet() > cap).count() < 2) break;
+            int throughCap = players.stream().mapToInt(p -> Math.min(p.handBet(), cap)).sum();
+            result.add(throughCap - allocated);
+            allocated = throughCap;
         }
+        result.add(pot - allocated);
         return List.copyOf(result);
     }
 
@@ -406,6 +467,13 @@ public final class PokerTable {
     public synchronized int callAmount(UUID playerId) {
         PlayerState player = requirePlayer(playerId);
         return Math.max(0, currentBet - player.streetBet());
+    }
+
+    /** Current contributions eligible for this player's call, excluding unreachable side pots. */
+    public synchronized int contestablePot(UUID playerId) {
+        PlayerState player = requirePlayer(playerId);
+        int cap = player.handBet() + player.chips();
+        return players.stream().mapToInt(other -> Math.min(cap, other.handBet())).sum();
     }
 
     public synchronized int minimumRaiseTo() { return currentBet + minRaise; }
@@ -523,6 +591,8 @@ public final class PokerTable {
         if (eligible < 2) throw new IllegalStateException("至少需要两名还有筹码的玩家");
 
         handNumber++;
+        handEvents.clear();
+        lastAiAction = null;
         phase = GamePhase.PRE_FLOP;
         deck = deckFactory.get();
         communityCards.clear();
@@ -535,6 +605,8 @@ public final class PokerTable {
         handResults.clear();
         comparedShowdown = false;
         showdownHoldUntil = 0;
+        handStartingBuyIns.clear();
+        players.forEach(player -> handStartingBuyIns.put(player.id(), player.totalBuyIn()));
         handStartingTotals.clear();
         players.forEach(player -> handStartingTotals.put(player.id(), player.totalChips()));
         players.forEach(PlayerState::startHand);
@@ -547,8 +619,8 @@ public final class PokerTable {
 
         int smallBlindSeat = active.size() == 2 ? dealerSeat : nextActiveSeat(dealerSeat);
         int bigBlindSeat = nextActiveSeat(smallBlindSeat);
-        postBlind(playerAt(smallBlindSeat), smallBlind);
-        postBlind(playerAt(bigBlindSeat), bigBlind);
+        postBlind(playerAt(smallBlindSeat), smallBlind, "小盲");
+        postBlind(playerAt(bigBlindSeat), bigBlind, "大盲");
         currentBet = players.stream().mapToInt(PlayerState::streetBet).max().orElse(0);
         activePlayers().forEach(player -> {
             player.setActed(false);
@@ -561,6 +633,10 @@ public final class PokerTable {
     }
 
     public synchronized void act(UUID playerId, ActionType type, Integer raiseTo) {
+        act(playerId, type, raiseTo, false);
+    }
+
+    private void act(UUID playerId, ActionType type, Integer raiseTo, boolean timedOut) {
         if (phase == GamePhase.WAITING || phase == GamePhase.SHOWDOWN)
             throw new IllegalStateException("当前没有进行中的牌局");
         PlayerState player = requirePlayer(playerId);
@@ -568,6 +644,7 @@ public final class PokerTable {
         if (player.status() != PlayerStatus.ACTIVE) throw new IllegalStateException("当前玩家不能行动");
 
         int callAmount = Math.max(0, currentBet - player.streetBet());
+        int stackBefore = player.chips();
         switch (type) {
             case FOLD -> {
                 player.fold();
@@ -583,6 +660,20 @@ public final class PokerTable {
             case ALL_IN -> handleAllIn(player);
         }
 
+        recordEvent((timedOut ? "超时自动 · " : "") + message);
+        // Keep the action visible even if advancing the street replaces the table message.
+        lastAiAction = null;
+        if (player.ai()) {
+            int paid = stackBefore - player.chips();
+            String label = player.status() == PlayerStatus.ALL_IN ? "全押 " + paid : switch (type) {
+                case FOLD -> "弃牌";
+                case CHECK -> "过牌";
+                case CALL -> "跟注 " + paid;
+                case RAISE -> "加注至 " + raiseTo;
+                case ALL_IN -> "全押 " + paid;
+            };
+            lastAiAction = new AiAction(player.id(), label);
+        }
         if (contenders().size() == 1) {
             awardUncontested(contenders().get(0));
             return;
@@ -695,6 +786,7 @@ public final class PokerTable {
             }
             default -> throw new IllegalStateException("无效牌局阶段");
         }
+        recordEvent(String.join(" ", communityCards.stream().map(Card::toString).toList()));
     }
 
     private void runOutBoard() {
@@ -779,6 +871,11 @@ public final class PokerTable {
     }
 
     private void finishHand() {
+        reviewParticipants.clear();
+        players.stream().filter(player -> player.holeCards().size() == 2)
+                .forEach(player -> reviewParticipants.add(player.id()));
+        lastHand = new HandReview(handNumber, handEvents, pot, message);
+        handEvents.clear();
         phase = GamePhase.SHOWDOWN;
         setCurrentTurnSeat(-1);
         currentBet = 0;
@@ -862,15 +959,12 @@ public final class PokerTable {
         int waived = 0;
         for (SquidObligation obligation : squidObligations) {
             if (obligation.amount() <= 0) continue;
-            // 记录本轮罚金总额：前端要靠它区分「筹码低是因为被罚」还是「真的缺钱」，
-            // 赔付明细下一局就清空了，这份快照要跨轮次留着。
-            squidPenaltyPaid.merge(obligation.squidId(), obligation.total(), Integer::sum);
             PlayerState squid = players.stream().filter(p -> p.id().equals(obligation.squidId()))
                     .findFirst().orElse(null);
             PlayerState recipient = players.stream().filter(p -> p.id().equals(obligation.recipientId()))
                     .findFirst().orElse(null);
             if (squid == null || recipient == null) {
-                obligation.settle(obligation.amount());
+                obligation.waiveRemaining();
                 continue;
             }
             waived += paySquidObligation(obligation, squid, recipient, true);
@@ -903,8 +997,7 @@ public final class PokerTable {
     private int paySquidObligation(SquidObligation obligation, PlayerState squid,
                                    PlayerState recipient, boolean allowReserve) {
         if (recipient == null) {
-            obligation.settle(obligation.amount());
-            return obligation.amount();
+            return obligation.waiveRemaining();
         }
         int amount = obligation.amount();
         if (amount <= 0) return 0;
@@ -914,11 +1007,11 @@ public final class PokerTable {
             squid.transferChips(payable);
             recipient.win(payable);
             obligation.settle(payable);
+            squidPenaltyPaid.merge(squid.id(), payable, Integer::sum);
         }
         int waived = obligation.amount();
         if (waived > 0 && allowReserve && squid.goldChips() == 0) {
-            obligation.settle(waived);
-            return waived;
+            return obligation.waiveRemaining();
         }
         return 0;
     }
@@ -1000,8 +1093,10 @@ public final class PokerTable {
         turnStartedAt = seat < 0 ? null : clock.instant();
     }
 
-    private void postBlind(PlayerState player, int blind) {
-        pot += player.pay(Math.min(player.chips(), blind));
+    private void postBlind(PlayerState player, int blind, String label) {
+        int paid = player.pay(Math.min(player.chips(), blind));
+        pot += paid;
+        recordEvent(player.nickname() + " " + label + " " + paid);
     }
 
     private void ensureBetweenHands() {

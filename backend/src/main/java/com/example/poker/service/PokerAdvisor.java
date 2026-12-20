@@ -27,7 +27,8 @@ public final class PokerAdvisor {
         String summary;
 
         if (context.callAmount() >= context.stack()) {
-            if (equity >= potOdds + 0.04) {
+            double margin = PokerAiStrategy.exactRiver(context.communityCards(), context.opponents()) ? 0 : 0.04;
+            if (equity >= potOdds + margin) {
                 action = ActionType.ALL_IN;
                 fold = 15;
                 checkCall = 85;
@@ -38,7 +39,7 @@ public final class PokerAdvisor {
                 fold = 85;
                 checkCall = 15;
                 raise = 0;
-                summary = "全押跟注所需胜率高于当前估算，优先弃牌控制损失。";
+                summary = "估算胜率不足或优势较小，优先弃牌控制损失。";
             }
         } else if (context.callAmount() == 0) {
             if (context.canRaise() && edge >= 0.24) {

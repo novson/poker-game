@@ -3,17 +3,27 @@ name: CI/CD
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Release scope
+        type: choice
+        options: [check, frontend, backend, both]
+        default: check
+        required: true
+
+permissions:
+  contents: read
 
 concurrency:
   group: cicd-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   DEPLOY_HOST: 139.224.254.109
   DEPLOY_USER: root
-  BACKEND_JAR: poker-backend-1.0.0.jar
-  BACKEND_HEALTH_URL: http://127.0.0.1:18080/actuator/health
 
 jobs:
   test-backend:
@@ -49,22 +59,21 @@ jobs:
     runs-on: ubuntu-latest
     needs: [test-backend, test-frontend]
     outputs:
-      backend-changed: ${{ steps.changes.outputs.backend }}
+      scope: ${{ steps.changes.outputs.scope }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
-      - name: Detect backend changes
+          fetch-depth: 0
+      - name: Test release scripts
+        run: bash .github/scripts/test-release.sh
+      - name: Select deployment scope
         id: changes
+        env:
+          BASE: ${{ github.event.before }}
+          MODE: ${{ github.event_name == 'push' && 'auto' || inputs.scope || 'check' }}
         run: |
-          BASE="${{ github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
-            echo "backend=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BASE" HEAD | grep -q '^backend/'; then
-            echo "backend=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "backend=false" >> "$GITHUB_OUTPUT"
-          fi
+          scope=$(bash .github/scripts/scope.sh "$MODE" "$BASE")
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -91,120 +100,51 @@ jobs:
             frontend/dist
           retention-days: 7
 
-  deploy-frontend:
+  deploy:
     runs-on: ubuntu-latest
     needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.scope != 'check'
+    environment: production
+    env:
+      SCOPE: ${{ needs.build.outputs.scope }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: env.SCOPE != 'backend'
         with:
           name: deploy-bundle
           path: bundle
-      - name: Check deploy key
-        env:
-          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      - name: Prepare selected components
         run: |
-          if [ -z "$DEPLOY_KEY" ]; then
-            echo "::error::DEPLOY_SSH_KEY 未配置。请在仓库 Settings → Secrets and variables → Actions 添加部署私钥。"
-            exit 1
+          mkdir release
+          cp .github/scripts/release.sh release/
+          if [[ $SCOPE != frontend ]]; then
+            mkdir release/backend
+            cp -r backend/src backend/pom.xml release/backend/
           fi
-      - name: Set up SSH
+          if [[ $SCOPE != backend ]]; then
+            cp -r bundle/frontend release/
+          fi
+          tar -czf release.tgz -C release .
+      - name: Deploy and verify
         env:
           DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
+          set -euo pipefail
+          test -n "$DEPLOY_KEY"
           mkdir -p ~/.ssh
-          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Upload frontend bundle
-        run: |
-          tar -czf /tmp/poker-dist.tgz -C bundle/frontend/dist .
-          scp -O -B -i ~/.ssh/deploy_key /tmp/poker-dist.tgz \
-            "$DEPLOY_USER@$DEPLOY_HOST:/tmp/poker-dist-actions.tgz"
-      - name: Swap frontend dist on server
-        run: |
-          ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" bash -s <<'REMOTE'
-          set -e
-          BK=/opt/poker-game/backups/$(date +%Y%m%d-%H%M%S)-actions-frontend
-          mkdir -p "$BK"
-          rm -rf "$BK/dist"
-          cp -a /opt/poker-game/frontend/dist "$BK/dist"
-          rm -rf /opt/poker-game/frontend/dist.new
-          mkdir -p /opt/poker-game/frontend/dist.new
-          tar -xzf /tmp/poker-dist-actions.tgz -C /opt/poker-game/frontend/dist.new
-          test -f /opt/poker-game/frontend/dist.new/index.html
-          rm -rf /opt/poker-game/frontend/dist
-          mv /opt/poker-game/frontend/dist.new /opt/poker-game/frontend/dist
-          rm -f /tmp/poker-dist-actions.tgz
-          echo FRONTEND_DEPLOY_OK
-          ls -1 /opt/poker-game/frontend/dist/assets | grep '^index-' | head -5
-          REMOTE
-
-  deploy-backend:
-    runs-on: ubuntu-latest
-    needs: build
-    if: needs.build.outputs.backend-changed == 'true'
-    environment: production
-    steps:
-      # 只传源码（约 70KB），jar 在服务器上构建。
-      # 直接传 fat jar（26MB）走 runner → 国内服务器这条链路只有 ~15KB/s，
-      # 一次部署要 20 多分钟；传源码则是秒级，构建在服务器本地完成。
-      - uses: actions/checkout@v4
-      - name: Check deploy key
-        env:
-          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-        run: |
-          if [ -z "$DEPLOY_KEY" ]; then
-            echo "::error::DEPLOY_SSH_KEY 未配置。请在仓库 Settings → Secrets and variables → Actions 添加部署私钥。"
-            exit 1
-          fi
-      - name: Set up SSH
-        env:
-          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Pack backend sources
-        run: |
-          tar -czf /tmp/poker-backend-src.tgz -C backend src pom.xml
-          ls -la /tmp/poker-backend-src.tgz
-      - name: Upload backend sources
-        run: |
-          scp -O -B -i ~/.ssh/deploy_key /tmp/poker-backend-src.tgz \
-            "$DEPLOY_USER@$DEPLOY_HOST:/tmp/poker-backend-src.tgz"
-      - name: Build on server, swap jar and restart service
-        run: |
-          ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" bash -s <<'REMOTE'
-          set -e
-          JAR=/opt/poker-game/backend/target/poker-backend-1.0.0.jar
-          BUILD=/tmp/poker-backend-build
-          export JAVA_HOME=/usr/lib/jvm/java-17-alibaba-dragonwell-17.0.19.0.20.10-1.alnx4.x86_64
-          export PATH="$JAVA_HOME/bin:$PATH"
-          rm -rf "$BUILD"
-          mkdir -p "$BUILD"
-          tar -xzf /tmp/poker-backend-src.tgz -C "$BUILD"
-          cd "$BUILD"
-          # 离线构建：依赖已在服务器 ~/.m2 缓存里；缓存缺失时自动回退到联网构建
-          if ! mvn -o -B -q -DskipTests package; then
-            echo "OFFLINE_BUILD_FAILED, retrying online"
-            mvn -B -q -DskipTests package
-          fi
-          test -f target/poker-backend-1.0.0.jar
-          BK=/opt/poker-game/backups/$(date +%Y%m%d-%H%M%S)-actions-backend
-          mkdir -p "$BK"
-          cp -a "$JAR" "$BK/"
-          cp -a target/poker-backend-1.0.0.jar "$JAR"
-          systemctl restart poker-game
-          rm -rf "$BUILD" /tmp/poker-backend-src.tgz
-          for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:18080/actuator/health | grep -q '"UP"'; then
-              echo BACKEND_DEPLOY_OK
-              exit 0
-            fi
-            sleep 2
-          done
-          echo BACKEND_HEALTH_TIMEOUT
-          journalctl -u poker-game -n 50 --no-pager
-          exit 1
+          key="$RUNNER_TEMP/deploy_key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$DEPLOY_KEY" > "$key")
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          host="$DEPLOY_USER@$DEPLOY_HOST"
+          remote=$(ssh -o BatchMode=yes -i "$key" "$host" 'mktemp -d /tmp/poker-release.XXXXXXXX')
+          [[ $remote =~ ^/tmp/poker-release\.[[:alnum:]]{8}$ ]]
+          scp -O -B -i "$key" release.tgz "$host:$remote/"
+          ssh -o BatchMode=yes -i "$key" "$host" bash -s -- "$remote" "$SCOPE" "$GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          cd "$1"
+          trap 'rm -rf -- "$1"' EXIT
+          tar -xzf release.tgz
+          bash release.sh "$2" "$3"
           REMOTE

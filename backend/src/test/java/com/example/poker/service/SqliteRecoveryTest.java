@@ -1,0 +1,173 @@
+package com.example.poker.service;
+
+import com.example.poker.domain.ActionType;
+import com.example.poker.domain.AiProfile;
+import com.example.poker.domain.GamePhase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+
+class SqliteRecoveryTest {
+    @TempDir Path dir;
+    private final PokerSettings settings = new PokerSettings((Path) null);
+    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+
+    private AccountService open() {
+        return new AccountService(mapper, settings, dir.resolve("accounts.json"), dir.resolve("game.db"));
+    }
+
+    private TableService tables(AccountService accounts) {
+        return new TableService(mock(SimpMessagingTemplate.class), settings, accounts);
+    }
+
+    @Test
+    void importsOnceResumesMidHandAndSettlesExactlyOnce() throws Exception {
+        Path json = dir.resolve("accounts.json");
+        var legacy = new AccountService(mapper, settings, json);
+        var alice = legacy.create("Alice");
+        var original = Files.readAllBytes(json);
+        var accounts = open();
+        assertThat(accounts.login("Alice", alice.loginCode()).accountId()).isEqualTo(alice.accountId());
+        var bob = accounts.create("Bob");
+        var first = tables(accounts);
+        var a = first.create("Recovery", "Alice", alice.accountId(), alice.accountToken(), 2, false, 0, 2000);
+        var id = a.table().id();
+        var b = first.join(id, "Bob", bob.accountId(), bob.accountToken(), 2000);
+        first.start(id, a.playerId(), a.reconnectToken());
+        first.act(id, a.playerId(), a.reconnectToken(), ActionType.CALL, null);
+        var flop = first.act(id, b.playerId(), b.reconnectToken(), ActionType.CHECK, null);
+        assertThat(flop.phase()).isEqualTo(GamePhase.FLOP);
+        var second = tables(open());
+        var recovered = second.accountSeat(bob.accountId(), bob.accountToken()).orElseThrow();
+        assertThat(recovered.table()).usingRecursiveComparison().ignoringFields("serverTime").isEqualTo(flop);
+        assertThatThrownBy(() -> second.create("Other", "Bob", bob.accountId(), bob.accountToken(),
+                2, false, 0, 2000)).hasMessageContaining("保留座位");
+        second.act(id, b.playerId(), b.reconnectToken(), ActionType.CHECK, null);
+        var turn = second.act(id, a.playerId(), a.reconnectToken(), ActionType.CHECK, null);
+        assertThat(turn.communityCards()).hasSize(4).startsWith(flop.communityCards().toArray(String[]::new));
+        second.act(id, b.playerId(), b.reconnectToken(), ActionType.FOLD, null);
+        var third = tables(open());
+        assertThat(third.get(id, a.playerId(), a.reconnectToken()).phase()).isEqualTo(GamePhase.SHOWDOWN);
+        var review = third.get(id, a.playerId(), a.reconnectToken()).lastHand();
+        assertThat(review.handNumber()).isOne();
+        assertThat(review.pot()).isEqualTo(40);
+        assertThat(review.events()).extracting("text").containsExactly(
+                "Alice 小盲 10", "Bob 大盲 20", "Alice 跟注 10", "Bob 过牌",
+                String.join(" ", flop.communityCards()), "Bob 过牌", "Alice 过牌",
+                String.join(" ", turn.communityCards()), "Bob 弃牌");
+        assertThat(review.result()).contains("Alice 赢得 40");
+        third.leave(id, a.playerId(), a.reconnectToken());
+        third.leave(id, b.playerId(), b.reconnectToken());
+        var saved = open();
+        assertThat(tables(saved).adminList()).isEmpty();
+        var profile = saved.profile(alice.accountId(), alice.accountToken());
+        assertThat(profile.chips()).isEqualTo(10020);
+        assertThat(profile.overall().hands()).isOne();
+        assertThat(saved.profile(bob.accountId(), bob.accountToken()).chips()).isEqualTo(9980);
+        assertThat(Files.readAllBytes(json)).isEqualTo(original);
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("game.db"));
+             var query = db.createStatement();
+             var rows = query.executeQuery("SELECT count(*),sum(delta) FROM chip_ledger WHERE table_id IS NOT NULL")) {
+            assertThat(rows.next()).isTrue();
+            assertThat(rows.getInt(1)).isEqualTo(2);
+            assertThat(rows.getInt(2)).isZero();
+        }
+        saved.adminDelete(alice.accountId());
+        assertThat(open().adminList()).hasSize(1);
+    }
+
+    @Test
+    void failedSnapshotRollsBackLedgerBalancesAndPlayableState() throws Exception {
+        var accounts = open();
+        var alice = accounts.create("Alice");
+        var service = tables(accounts);
+        var a = service.create("Training", "Alice", alice.accountId(), alice.accountToken(), 2, true, 1, 2000);
+        var id = a.table().id();
+        var start = service.start(id, a.playerId(), a.reconnectToken());
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("game.db"));
+             var sql = db.createStatement()) {
+            sql.executeUpdate("CREATE TRIGGER stop_write BEFORE INSERT ON active_tables "
+                    + "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END");
+            assertThatThrownBy(() -> service.act(id, a.playerId(), a.reconnectToken(), ActionType.FOLD, null))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(service.get(id, a.playerId(), a.reconnectToken()).version()).isEqualTo(start.version());
+            assertThat(open().profile(alice.accountId(), alice.accountToken()).overall().hands()).isZero();
+            try (var rows = sql.executeQuery("SELECT count(*) FROM chip_ledger WHERE table_id IS NOT NULL")) {
+                assertThat(rows.getInt(1)).isZero();
+            }
+            sql.executeUpdate("DROP TRIGGER stop_write");
+        }
+        service.act(id, a.playerId(), a.reconnectToken(), ActionType.FOLD, null);
+        assertThat(open().profile(alice.accountId(), alice.accountToken()).overall().hands()).isOne();
+        tables(open()).delete(id);
+        assertThat(tables(open()).adminList()).isEmpty();
+    }
+
+    @Test
+    void restoresUnpaidSquidPenaltyAndSettlesOnDeparture() {
+        var accounts = open();
+        var alice = accounts.create("Alice");
+        var bob = accounts.create("Bob");
+        var game = tables(accounts);
+        var a = game.create("Squid", "Alice", alice.accountId(), alice.accountToken(),
+                2, false, 0, 2000, true, 2, 50);
+        var id = a.table().id();
+        var b = game.join(id, "Bob", bob.accountId(), bob.accountToken(), 1000);
+        game.start(id, a.playerId(), a.reconnectToken());
+        game.act(id, a.playerId(), a.reconnectToken(), ActionType.CALL, null);
+        game.act(id, b.playerId(), b.reconnectToken(), ActionType.FOLD, null);
+        game = tables(open());
+        game.start(id, a.playerId(), a.reconnectToken());
+        game.act(id, b.playerId(), b.reconnectToken(), ActionType.FOLD, null);
+        var after = tables(open());
+        var bill = after.get(id, b.playerId(), b.reconnectToken()).squid().settlements().get(0);
+        assertThat(bill.outstanding()).isEqualTo(30);
+        after.leave(id, b.playerId(), b.reconnectToken());
+        var result = open();
+        assertThat(result.profile(alice.accountId(), alice.accountToken()).chips()).isEqualTo(11030);
+        assertThat(result.profile(bob.accountId(), bob.accountToken()).chips()).isEqualTo(8970);
+        assertThat(tables(result).accountTableId(bob.accountId())).isEmpty();
+    }
+
+    @Test
+    void rejectsUnreadableLegacyDataAndRetriesAfterRepair() throws Exception {
+        var file = dir.resolve("accounts.json");
+        Files.writeString(file, "broken");
+        assertThatThrownBy(this::open).isInstanceOf(IllegalStateException.class);
+        Files.writeString(file, "{}");
+        assertThatThrownBy(this::open).isInstanceOf(IllegalStateException.class);
+        Files.delete(file);
+        var legacy = new AccountService(mapper, settings, file);
+        legacy.create("Repaired");
+        assertThat(open().adminList()).hasSize(1);
+    }
+
+    @Test
+    void resumesAThinkingOpponentAfterRestartAndPreservesTheActionOnReload() {
+        var first = tables(open());
+        var profile = new AiProfile(AiProfile.Level.ADVANCED, AiProfile.Style.MIXED);
+        var host = first.create("AI", "Alice", null, null, 4, true, 3, null, false, null, null, profile);
+        var id = host.table().id();
+        var started = first.start(id, host.playerId(), host.reconnectToken());
+        var resumed = tables(open());
+        resumed.expireTurns(java.time.Instant.ofEpochMilli(started.actionDeadline()));
+        var next = resumed.get(id, host.playerId(), host.reconnectToken());
+        assertThat(next.version()).isEqualTo(started.version() + 1);
+        assertThat(next.lastAiAction()).isNotNull();
+        var restored = tables(open()).get(id, host.playerId(), host.reconnectToken());
+        assertThat(restored.aiProfile()).isEqualTo(profile);
+        assertThat(restored.players()).filteredOn(player -> player.ai()).extracting("aiStyle")
+                .containsExactly(AiProfile.Style.TIGHT, AiProfile.Style.AGGRESSIVE, AiProfile.Style.BALANCED);
+        assertThat(restored.lastAiAction()).isEqualTo(next.lastAiAction());
+        assertThat(restored.players()).isEqualTo(next.players());
+        assertThat(restored.version()).isEqualTo(next.version());
+    }
+}

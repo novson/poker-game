@@ -14,6 +14,7 @@ export function createTableRefresh({ load, onTable, onError }) {
   let stopped = false
   let running = false
   let again = false
+  let generation = 0
   return {
     async request() {
       if (stopped) return
@@ -22,17 +23,19 @@ export function createTableRefresh({ load, onTable, onError }) {
       try {
         do {
           again = false
+          const started = generation
           try {
             const latest = await load()
-            if (!stopped) onTable(latest)
+            if (!stopped && started === generation) onTable(latest)
           } catch (error) {
-            if (!stopped) onError(error)
+            if (!stopped && started === generation) onError(error)
           }
         } while (again && !stopped)
       } finally {
         running = false
       }
     },
+    invalidate() { generation++ },
     stop() { stopped = true }
   }
 }

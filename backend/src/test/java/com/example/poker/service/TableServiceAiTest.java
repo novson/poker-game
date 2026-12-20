@@ -5,11 +5,44 @@ import com.example.poker.dto.TableViews;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
+import java.time.Instant;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 class TableServiceAiTest {
+    private TableViews.TableView advanceToHuman(TableService service, TableViews.SessionView session) {
+        var id = session.table().id();
+        for (int i = 0; i < 100; i++) {
+            var view = service.get(id, session.playerId(), session.reconnectToken());
+            if (view.players().stream().noneMatch(p -> p.ai() && p.currentTurn())) return view;
+            service.expireTurns(Instant.ofEpochMilli(view.actionDeadline()));
+        }
+        throw new AssertionError("AI 未交还行动权");
+    }
+
+    @Test
+    void waitsThenPublishesOneDecisionPerTick() {
+        var service = new TableService(mock(SimpMessagingTemplate.class));
+        var session = service.create("节奏", "Alice", 4, true, 3);
+        var id = session.table().id();
+        var start = service.start(id, session.playerId(), session.reconnectToken());
+        var actor = start.players().stream().filter(TableViews.PlayerView::currentTurn).findFirst().orElseThrow();
+        assertThat(actor.ai()).isTrue();
+        service.expireTurns(Instant.ofEpochMilli(start.actionDeadline() - start.actionTimeSeconds() * 1000L));
+        assertThat(service.get(id, session.playerId(), session.reconnectToken()).version()).isEqualTo(start.version());
+        service.expireTurns(Instant.ofEpochMilli(start.actionDeadline()));
+        var next = service.get(id, session.playerId(), session.reconnectToken());
+        assertThat(next.version()).isEqualTo(start.version() + 1);
+        assertThat(next.lastAiAction().playerId()).isEqualTo(actor.id());
+        assertThat(next.lastAiAction().label()).isNotBlank();
+        assertThat(next.players()).filteredOn(TableViews.PlayerView::currentTurn)
+                .singleElement().satisfies(p -> assertThat(p.ai()).isFalse());
+        assertThat(next.players()).filteredOn(TableViews.PlayerView::ai)
+                .allSatisfy(p -> assertThat(p.cards()).containsOnly("??"));
+    }
+
     @Test
     void privateTablePlaysToCompletionAgainstAi() {
         TableService service = new TableService(mock(SimpMessagingTemplate.class));
@@ -25,6 +58,8 @@ class TableServiceAiTest {
 
         table = service.start(table.id(), session.playerId(), session.reconnectToken());
         for (int actions = 0; actions < 100 && !"SHOWDOWN".equals(table.phase().name()); actions++) {
+            table = advanceToHuman(service, session);
+            if (table.phase().name().equals("SHOWDOWN")) break;
             TableViews.PlayerView human = table.players().stream()
                     .filter(player -> player.id().equals(session.playerId())).findFirst().orElseThrow();
             assertThat(human.currentTurn()).isTrue();
@@ -47,6 +82,8 @@ class TableServiceAiTest {
         for (int hand = 0; hand < 3; hand++) {
             table = service.start(table.id(), session.playerId(), session.reconnectToken());
             for (int actions = 0; actions < 20 && !"SHOWDOWN".equals(table.phase().name()); actions++) {
+                table = advanceToHuman(service, session);
+                if (table.phase().name().equals("SHOWDOWN")) break;
                 TableViews.PlayerView human = table.players().stream()
                         .filter(player -> player.id().equals(session.playerId())).findFirst().orElseThrow();
                 assertThat(human.currentTurn()).isTrue();

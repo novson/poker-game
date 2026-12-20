@@ -562,6 +562,13 @@ class PokerTableSquidTest {
         assertThat(broke.squidPenaltyPending()).isFalse();
         assertThat(broke.message()).contains("免除");
         assertThat(bob.goldChips()).isZero();
+        var bill = broke.squidObligations().get(0);
+        assertThat(bill.paid()).isEqualTo(180);
+        assertThat(bill.waived()).isEqualTo(20);
+        assertThat(broke.squidPenaltyPaid(bob.id())).isEqualTo(180);
+        var view = com.example.poker.dto.TableViews.TableView.from(broke, alice.id());
+        assertThat(view.squid().settlements().get(0).waived()).isEqualTo(20);
+        assertThat(bill.amount()).isZero();
 
         // 同样的局面但钱包里还有钱：欠款要挂着等 TA 追加带入，不能免除
         PokerTable rich = new PokerTable(UUID.randomUUID(), "鱿鱼桌", 2, 1_000, 10, 200, 1_000,

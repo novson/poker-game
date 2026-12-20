@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { levels, styles, styleHints } from './services/aiProfile'
+import HandTrend from './components/HandTrend.vue'
 import PokerRoom from './components/PokerRoom.vue'
 import { api } from './services/api'
 import { clearPokerAccount, normalizeLoginCodeInput, readPokerAccount, savePokerAccount } from './services/account'
@@ -33,6 +35,8 @@ const historyFilter = ref('ALL')
 const tableName = ref('周末牌局')
 const maxPlayers = ref(6)
 const privateTable = ref(false)
+const aiLevel = ref('STANDARD')
+const aiStyle = ref('BALANCED')
 const aiPlayers = ref(maxPlayers.value - 1)
 const tableSettings = ref({ totalChips: 10000, minBuyIn: 1000, defaultBuyIn: 2000,
   maxBuyIn: 4000, smallBlind: 10, bigBlind: 20 })
@@ -92,9 +96,13 @@ let stopSocket
 let tableRefresh
 let fallbackTimer
 let adviceRequest = 0
+let adviceKey = null
 let lobbyTimer
 let lobbyRequest
 
+watch(aiPlayers, count => {
+  if (count < 2 && aiStyle.value === 'MIXED') aiStyle.value = 'BALANCED'
+})
 watch(maxPlayers, value => { aiPlayers.value = value - 1 })
 watch(privateTable, enabled => {
   if (enabled) aiPlayers.value = maxPlayers.value - 1
@@ -341,6 +349,7 @@ async function createTable() {
     accountToken: account.accountToken,
     maxPlayers: maxPlayers.value,
     privateTable: privateTable.value,
+    aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
     aiPlayers: privateTable.value ? aiPlayers.value : 0,
     buyIn: Number(buyIn.value),
     squidGame: squidGame.value,
@@ -372,6 +381,8 @@ async function refresh() {
 }
 
 function stopConnection() {
+  adviceKey = null
+  ++adviceRequest
   tableRefresh?.stop()
   tableRefresh = null
   stopSocket?.()
@@ -417,10 +428,11 @@ function applyTable(latest) {
     finishLeaving('已结算离桌，筹码与战绩已保存，可以加入其他牌桌')
     return
   }
+  const changed = table.value.version !== latest.version
   table.value = latest
   tableSynced.value = true
   loadAdvice()
-  if (latest.phase === 'SHOWDOWN') loadAccountProfile(true)
+  if (changed && latest.phase === 'SHOWDOWN') loadAccountProfile(true)
 }
 
 async function updateTable(task) {
@@ -443,8 +455,12 @@ async function updateTable(task) {
 }
 
 async function loadAdvice() {
+  const key = JSON.stringify([table.value?.id, table.value?.version, playerId.value])
+  if (adviceKey === key) return
   const requestId = ++adviceRequest
+  adviceKey = key
   if (!table.value?.privateTable || !playerId.value
+      || !table.value.players.some(p => p.id === playerId.value && p.currentTurn)
       || ['WAITING', 'SHOWDOWN'].includes(table.value.phase)) {
     advice.value = null
     return
@@ -453,7 +469,10 @@ async function loadAdvice() {
     const latest = await api.advice(table.value.id, playerId.value, reconnectToken.value)
     if (requestId === adviceRequest) advice.value = latest
   } catch (_) {
-    if (requestId === adviceRequest) advice.value = null
+    if (requestId === adviceRequest) {
+      advice.value = null
+      adviceKey = null
+    }
   }
 }
 
@@ -473,10 +492,14 @@ function connect() {
     onTable: applyTable,
     onError: e => handleTableError(e, true)
   })
-  stopSocket = watchTable(id, refresh, value => {
+  stopSocket = watchTable(id, version => {
+    if (current() && (!tableSynced.value || version == null || version > table.value.version)) refresh()
+  }, value => {
     if (current()) {
       connected.value = value
-      if (!value) tableSynced.value = false
+      // A snapshot polled during an outage can predate the new subscription.
+      tableRefresh?.invalidate()
+      tableSynced.value = false
     }
   }, event => {
     if (current()) emoteEvent.value = { ...event, receivedAt: Date.now() }
@@ -484,8 +507,13 @@ function connect() {
     if (current()) finishLeaving(leavingTableId === id || table.value.players.find(player => player.id === viewer)?.leaving
       ? '已结算离桌，筹码与战绩已保存' : '牌桌已关闭，请选择其他牌桌')
   })
+  let lastVersion = null
   fallbackTimer = window.setInterval(() => {
-    if (!connected.value || !tableSynced.value) refresh()
+    if (!current()) return
+    // A live socket can still miss an event during mobile sleep or subscription setup.
+    const waitingForUpdate = !table.value.privateTable || table.value.players.some(p => p.ai && p.currentTurn)
+    if (!connected.value || !tableSynced.value || (waitingForUpdate && lastVersion === table.value.version)) refresh()
+    lastVersion = table.value.version
   }, 4000)
   refresh()
 }
@@ -708,8 +736,11 @@ function closeAdmin() {
 
 function refreshWhenVisible() {
   if (document.visibilityState !== 'visible') return
-  if (table.value) refresh()
-  else {
+  if (table.value) {
+    tableRefresh?.invalidate()
+    tableSynced.value = false
+    refresh()
+  } else {
     loadTables()
     if (!settingsReady.value) loadSettings()
   }
@@ -778,6 +809,16 @@ onBeforeUnmount(() => {
           <button type="button" :aria-pressed="privateTable" :class="{ active: privateTable }" @click="privateTable = true">
             <span class="mode-icon">♦</span><span><strong>AI 私人桌</strong><small>立即和 AI 开始对局</small></span>
           </button>
+        </div>
+        <div v-if="privateTable" class="create-essentials ai-settings">
+          <label>AI 难度<select v-model="aiLevel">
+            <option v-for="(name, value) in levels" :key="value" :value="value">{{ name }}</option>
+          </select></label>
+          <label>对手打法<select v-model="aiStyle">
+            <option v-for="(name, value) in styles" :key="value" :value="value"
+              :disabled="value === 'MIXED' && aiPlayers < 2">{{ name }}</option>
+          </select></label>
+          <small>{{ styleHints[aiStyle] }}</small>
         </div>
         <div class="create-essentials">
           <label>人数<select v-model.number="maxPlayers"><option v-for="n in [2,3,4,5,6]" :key="n" :value="n">{{ n }} 人桌</option></select></label>
@@ -933,6 +974,7 @@ onBeforeUnmount(() => {
           <span><small>胜 / 平 / 负</small><strong>{{ activeStats.wins }} / {{ activeStats.ties }} / {{ activeStats.losses }}</strong></span>
           <span><small>净筹码</small><strong :class="{ positive: activeStats.netChips > 0, negative: activeStats.netChips < 0 }">{{ activeStats.netChips > 0 ? '+' : '' }}{{ activeStats.netChips }}</strong></span>
         </div>
+        <HandTrend :hands="activeHistory" />
         <div class="history-heading"><strong>最近牌局</strong><small>按单手结算记录，平局不计入胜场</small></div>
         <div v-if="activeHistory.length" class="history-list">
           <article v-for="hand in activeHistory" :key="hand.id">

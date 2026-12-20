@@ -21,7 +21,7 @@ export function watchTable(tableId, onChange, onStatus, onEvent, onClosed) {
           client.deactivate()
           onClosed?.()
         } else if (event?.type === 'EMOTE') onEvent?.(event)
-        else onChange()
+        else onChange(event?.version)
       })
       onChange()
     },

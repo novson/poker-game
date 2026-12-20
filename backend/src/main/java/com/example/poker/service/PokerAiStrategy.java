@@ -1,6 +1,7 @@
 package com.example.poker.service;
 
 import com.example.poker.domain.ActionType;
+import com.example.poker.domain.AiProfile;
 import com.example.poker.domain.Card;
 import com.example.poker.domain.HandEvaluator;
 import com.example.poker.domain.Rank;
@@ -29,27 +30,50 @@ public final class PokerAiStrategy {
     }
 
     public Decision decide(Context context) {
-        double equity = estimateEquity(context.holeCards(), context.communityCards(), context.opponents());
+        return decide(context, AiProfile.DEFAULT);
+    }
+
+    Decision decide(Context context, AiProfile profile) {
+        int samples = switch (profile.level()) {
+            case EASY -> 80;
+            case STANDARD -> simulations;
+            case ADVANCED -> 650;
+        };
+        double equity = estimateEquity(context.holeCards(), context.communityCards(), context.opponents(), samples);
+        boolean tight = profile.style() == AiProfile.Style.TIGHT;
+        boolean aggressive = profile.style() == AiProfile.Style.AGGRESSIVE;
         double potOdds = context.callAmount() == 0 ? 0
                 : (double) context.callAmount() / Math.max(1, context.pot() + context.callAmount());
         double aggression = 0.90 + Math.floorMod(context.identity().hashCode(), 25) / 100.0;
         double looseness = (Math.floorMod(context.identity().hashCode() / 31, 9) - 4) / 100.0;
+        if (tight) {
+            aggression *= 0.86;
+            looseness -= 0.07;
+        } else if (aggressive) {
+            aggression *= 1.16;
+            looseness += 0.04;
+        }
         double positionBonus = context.latePosition() ? 0.035 : 0;
-        double noise = (random.nextDouble() - 0.5) * 0.06;
+        double noise = (random.nextDouble() - 0.5) * switch (profile.level()) {
+            case EASY -> 0.28;
+            case STANDARD -> 0.06;
+            case ADVANCED -> 0.02;
+        };
         double adjustedEquity = equity + positionBonus + looseness + noise;
         double pressure = context.callAmount() / (double) Math.max(1, context.stack());
         double fairShare = 1.0 / (context.opponents() + 1.0);
         double equityEdge = equity - fairShare;
 
         if (context.callAmount() >= context.stack()) {
-            boolean profitable = adjustedEquity >= potOdds + 0.035 || equity >= 0.72;
+            boolean profitable = exactRiver(context.communityCards(), context.opponents())
+                    ? equity >= potOdds : adjustedEquity >= potOdds + 0.035 || equity >= 0.72;
             return new Decision(profitable ? ActionType.ALL_IN : ActionType.FOLD, null, equity);
         }
 
         boolean premium = equity >= 0.78 || equityEdge >= 0.42;
         boolean strong = equity >= 0.62 || equityEdge >= 0.22;
         boolean profitableCall = adjustedEquity >= potOdds - 0.015;
-        boolean cheapCall = context.callAmount() <= context.bigBlind() && equity >= 0.22;
+        boolean cheapCall = context.callAmount() <= context.bigBlind() && equity >= (tight ? 0.32 : 0.22);
 
         if (context.callAmount() > 0 && !profitableCall && !cheapCall) {
             return new Decision(ActionType.FOLD, null, equity);
@@ -63,10 +87,10 @@ public final class PokerAiStrategy {
         double raiseThreshold = context.callAmount() == 0 ? fairShare + 0.18
                 : Math.max(fairShare + 0.12, potOdds + 0.18);
         boolean valueRaise = context.canRaise() && adjustedEquity * aggression >= raiseThreshold
-                && (strong || random.nextDouble() < 0.38);
+                && (strong || random.nextDouble() < (aggressive ? 0.65 : tight ? 0.20 : 0.38));
         boolean selectiveBluff = context.canRaise() && context.callAmount() <= context.bigBlind()
                 && context.opponents() == 1 && context.latePosition() && pressure < 0.10
-                && equity >= 0.25 && equity < 0.48 && random.nextDouble() < 0.10 * aggression;
+                && equity >= 0.25 && equity < 0.48 && random.nextDouble() < (aggressive ? 0.22 : tight ? 0.03 : 0.10) * aggression;
 
         if (valueRaise || selectiveBluff) {
             Integer raiseTo = raiseTarget(context, premium);
@@ -77,7 +101,15 @@ public final class PokerAiStrategy {
         return new Decision(ActionType.CHECK, null, equity);
     }
 
+    static boolean exactRiver(List<Card> board, int opponents) {
+        return opponents == 1 && board.size() == 5;
+    }
+
     double estimateEquity(List<Card> holeCards, List<Card> communityCards, int opponents) {
+        return estimateEquity(holeCards, communityCards, opponents, simulations);
+    }
+
+    private double estimateEquity(List<Card> holeCards, List<Card> communityCards, int opponents, int samples) {
         if (holeCards.size() != 2) throw new IllegalArgumentException("AI 必须有两张手牌");
         if (opponents <= 0) return 1.0;
         int rivalCount = opponents;
@@ -88,8 +120,24 @@ public final class PokerAiStrategy {
         int cardsNeeded = rivalCount * 2 + (5 - communityCards.size());
         if (cardsNeeded > available.size()) throw new IllegalArgumentException("可模拟牌数不足");
 
+        // On a heads-up river all 45 choose 2 holdings are equally likely under the random range.
+        if (exactRiver(communityCards, rivalCount)) {
+            var hero = HandEvaluator.bestOf(withBoard(holeCards, communityCards));
+            double shares = 0;
+            int combinations = 0;
+            for (int i = 0; i < available.size(); i++) {
+                for (int j = i + 1; j < available.size(); j++) {
+                    var rival = List.of(available.get(i), available.get(j));
+                    int comparison = hero.compareTo(HandEvaluator.bestOf(withBoard(rival, communityCards)));
+                    shares += comparison > 0 ? 1 : comparison == 0 ? 0.5 : 0;
+                    combinations++;
+                }
+            }
+            return shares / combinations;
+        }
+
         double result = 0;
-        for (int simulation = 0; simulation < simulations; simulation++) {
+        for (int simulation = 0; simulation < samples; simulation++) {
             Collections.shuffle(available, random);
             int cursor = 0;
             List<List<Card>> rivalCards = new ArrayList<>();
@@ -112,7 +160,7 @@ public final class PokerAiStrategy {
             }
             if (!beaten) result += 1.0 / tied;
         }
-        return result / simulations;
+        return result / samples;
     }
 
     private Integer raiseTarget(Context context, boolean premium) {

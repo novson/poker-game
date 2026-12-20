@@ -1,6 +1,7 @@
 package com.example.poker.service;
 
 import com.example.poker.domain.ActionType;
+import com.example.poker.domain.AiProfile;
 import com.example.poker.domain.GamePhase;
 import com.example.poker.domain.PlayerState;
 import com.example.poker.domain.PlayerStatus;
@@ -43,6 +44,7 @@ public class TableService {
     private static final long EMOTE_COOLDOWN_NANOS = 1_200_000_000L;
 
     private final ConcurrentMap<UUID, PokerTable> tables = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, UUID> accountTables = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Long> lastEmotes = new ConcurrentHashMap<>();
     private final SimpMessagingTemplate messaging;
     private final PokerSettings settings;
@@ -55,6 +57,15 @@ public class TableService {
         this.messaging = messaging;
         this.settings = settings;
         this.accounts = accounts;
+        for (var table : accounts.restoredTables()) {
+            table.resumeAfterRestart();
+            tables.put(table.id(), table);
+            for (var player : table.players()) {
+                if (player.accountId() == null) continue;
+                if (accountTables.putIfAbsent(player.accountId(), table.id()) != null)
+                    throw new IllegalStateException("恢复时发现同一账号占用多个座位");
+            }
+        }
     }
 
     TableService(SimpMessagingTemplate messaging) {
@@ -102,6 +113,14 @@ public class TableService {
     public TableViews.SessionView create(String tableName, String nickname, UUID accountId, UUID accountToken,
                                          Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
                                          Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds) {
+        return create(tableName, nickname, accountId, accountToken, maxPlayers, privateTable, aiPlayers, buyIn,
+                squidGame, squidMarkerCount, squidPenaltyBigBlinds, null);
+    }
+
+    public TableViews.SessionView create(String tableName, String nickname, UUID accountId, UUID accountToken,
+                                         Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
+                                         Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
+                                         AiProfile profile) {
         int seats = maxPlayers == null ? 6 : maxPlayers;
         boolean isPrivate = Boolean.TRUE.equals(privateTable);
         int aiCount = aiPlayers == null ? 0 : aiPlayers;
@@ -122,15 +141,14 @@ public class TableService {
         PokerTable table = new PokerTable(UUID.randomUUID(), tableName.trim(), seats,
                 values.totalChips(), values.minBuyIn(), values.defaultBuyIn(), values.maxBuyIn(),
                 values.smallBlind(), values.bigBlind(), isPrivate, squid, markerCount, penaltyBlinds);
-        PlayerState player;
-        if (accountId == null || accountToken == null) {
-            player = table.join(nickname.trim(), buyIn);
-        } else {
-            AccountService.StoredIdentity identity = accounts.identity(accountId, accountToken);
-            ensureAccountAvailable(identity.id());
-            player = table.join(identity.id(), identity.nickname(), buyIn, identity.chips());
+        if (isPrivate) table.configureAi(profile);
+        PlayerState player = seat(table, nickname, accountId, accountToken, buyIn);
+        try {
+            for (int index = 0; index < aiCount; index++) table.joinAi(AI_NAMES.get(index));
+        } catch (RuntimeException error) {
+            releaseSeat(table, player);
+            throw error;
         }
-        for (int index = 0; index < aiCount; index++) table.joinAi(AI_NAMES.get(index));
         return table.access(() -> {
             tables.put(table.id(), table);
             publish(table.id());
@@ -148,17 +166,9 @@ public class TableService {
 
     public TableViews.SessionView join(UUID tableId, String nickname, UUID accountId, UUID accountToken,
                                        Integer buyIn) {
-        AccountService.StoredIdentity identity = accountId == null || accountToken == null
-                ? null : accounts.identity(accountId, accountToken);
-        if (identity != null) ensureAccountAvailable(identity.id());
         return withTable(tableId, table -> {
             if (table.privateTable()) throw new IllegalArgumentException("私人牌桌不能从大厅加入");
-            PlayerState player;
-            if (accountId == null || accountToken == null) {
-                player = table.join(nickname.trim(), buyIn);
-            } else {
-                player = table.join(identity.id(), identity.nickname(), buyIn, identity.chips());
-            }
+            PlayerState player = seat(table, nickname, accountId, accountToken, buyIn);
             publish(tableId);
             return session(table, player);
         });
@@ -181,21 +191,15 @@ public class TableService {
 
     /** 账号当前占用的牌桌（管理员用，不需要 accountToken）。用于删除账号前的安全校验。 */
     public Optional<UUID> accountTableId(UUID accountId) {
-        if (accountId == null) return Optional.empty();
-        return sortedTables().stream()
-                .filter(table -> table.access(() -> table.players().stream()
-                        .anyMatch(player -> accountId.equals(player.accountId()))))
-                .map(PokerTable::id)
-                .findFirst();
+        return accountId == null ? Optional.empty() : Optional.ofNullable(accountTables.get(accountId));
     }
 
     public Optional<TableViews.SessionView> accountSeat(UUID accountId, UUID accountToken) {
         AccountService.StoredIdentity identity = accounts.identity(accountId, accountToken);
-        return sortedTables().stream()
-                .flatMap(table -> table.access(() -> table.players().stream()
+        return accountTableId(identity.id()).map(tables::get).flatMap(table -> table.access(() ->
+                table.players().stream().filter(player -> tables.get(table.id()) == table)
                         .filter(player -> identity.id().equals(player.accountId()))
-                        .map(player -> session(table, player)).toList()).stream())
-                .findFirst();
+                        .map(player -> session(table, player)).findFirst()));
     }
 
     public TableViews.TableView get(UUID tableId, UUID playerId, UUID reconnectToken) {
@@ -223,9 +227,9 @@ public class TableService {
             if (opponents == 0) return unavailableAdvice();
             long seed = Objects.hash(table.id(), table.handNumber(), player.holeCards(), table.communityCards(),
                     table.pot(), table.currentBet(), player.streetBet(), opponents);
-            int callAmount = table.callAmount(player.id());
+            int callAmount = Math.min(player.chips(), table.callAmount(player.id()));
             PokerAdvisor.Result result = advisor.advise(new PokerAdvisor.Context(
-                    player.holeCards(), table.communityCards(), opponents, table.pot(), callAmount,
+                    player.holeCards(), table.communityCards(), opponents, table.contestablePot(player.id()), callAmount,
                     table.currentBet(), table.minRaise(), table.bigBlind(), player.chips(),
                     player.streetBet(), table.canRaise(player.id()), seed));
             return new TableViews.StrategyAdvice(true, result.equity(), result.potOdds(), result.edge(),
@@ -366,8 +370,8 @@ public class TableService {
 
     public void delete(UUID tableId) {
         withTable(tableId, table -> {
-            synchronizeAccounts(table);
-            table.players().forEach(player -> lastEmotes.remove(player.id()));
+            checkpoint(table, seatUpdates(table), true);
+            table.players().forEach(player -> releaseSeat(table, player));
             tables.remove(tableId);
             messaging.convertAndSend("/topic/tables/" + tableId, new TableViews.TableEvent(tableId, -1));
             return null;
@@ -389,31 +393,35 @@ public class TableService {
     void expireTurns(Instant now) {
         for (PokerTable table : tables.values()) {
             try {
-                table.access(() -> {
-                    if (tables.get(table.id()) == table && table.expireTurn(now)) finishUpdate(table);
+                AiTurn turn = table.access(() -> {
+                    if (tables.get(table.id()) != table) return null;
+                    if (table.aiReady(now)) return captureAiTurn(table);
+                    if (table.expireTurn(now)) finishUpdate(table);
                     return null;
                 });
+                if (turn != null) playAiTurn(table, turn);
             } catch (RuntimeException exception) {
-                log.error("Failed to expire turn for table {}", table.id(), exception);
+                log.error("Failed to advance turn for table {}", table.id(), exception);
             }
         }
     }
 
     private void finishUpdate(PokerTable table) {
-        runAiTurns(table);
-        synchronizeAccounts(table);
-        table.removeLeavingPlayers().forEach(player -> {
-            lastEmotes.remove(player.id());
-            // 离桌那一刻可能刚用桌上/备用/钱包筹码结过鱿鱼罚金（removeLeavingPlayers 内），
-            // 账号金币要以离桌后的最终值为准补写一次，别停在旧值。
-            if (player.accountId() != null) accounts.updateBalance(player.accountId(), player.goldChips());
-        });
-        if (table.players().stream().noneMatch(player -> !player.ai())) {
+        table.settleDepartingDebts();
+        var updates = seatUpdates(table);
+        // Legacy JSON has no table checkpoint. Keep the seats intact if writing it fails.
+        if (!accounts.durableTables()) accounts.saveSeats(updates);
+        var departed = table.removeLeavingPlayers();
+        boolean closed = table.players().stream().noneMatch(player -> !player.ai());
+        if (!closed) table.advanceVersion();
+        if (accounts.durableTables()) checkpoint(table, updates, closed);
+        departed.forEach(player -> releaseSeat(table, player));
+        if (closed) {
             tables.remove(table.id(), table);
             table.players().forEach(player -> lastEmotes.remove(player.id()));
             messaging.convertAndSend("/topic/tables/" + table.id(), new TableViews.TableEvent(table.id(), -1));
         } else {
-            publish(table.id());
+            broadcast(table);
         }
     }
 
@@ -426,54 +434,88 @@ public class TableService {
         });
     }
 
-    private void runAiTurns(PokerTable table) {
-        for (int actions = 0; actions < 500; actions++) {
-            if (table.phase() == GamePhase.WAITING || table.phase() == GamePhase.SHOWDOWN) return;
-            PlayerState ai = table.currentPlayer();
-            if (ai == null || !ai.ai()) return;
+    private record AiTurn(long version, UUID playerId, AiProfile profile, PokerAiStrategy.Context context) {}
 
-            int opponents = (int) table.players().stream()
-                    .filter(player -> !player.id().equals(ai.id()))
-                    .filter(player -> player.status() == PlayerStatus.ACTIVE
-                            || player.status() == PlayerStatus.ALL_IN)
-                    .count();
-            int distanceToDealer = Math.floorMod(table.dealerSeat() - ai.seat(), table.maxPlayers());
-            PokerAiStrategy.Context context = new PokerAiStrategy.Context(
-                    ai.nickname(), ai.holeCards(), table.communityCards(), opponents,
-                    table.pot(), table.callAmount(ai.id()), table.currentBet(), table.minRaise(),
-                    table.bigBlind(), ai.chips(), ai.streetBet(), table.canRaise(ai.id()),
-                    distanceToDealer <= 1);
-            PokerAiStrategy.Decision decision = aiStrategy.decide(context);
-            table.act(ai.id(), decision.action(), decision.raiseTo());
-        }
-        throw new IllegalStateException("AI 行动次数异常，请重新开始牌局");
+    private AiTurn captureAiTurn(PokerTable table) {
+        PlayerState ai = table.currentPlayer();
+        int opponents = (int) table.players().stream()
+                .filter(player -> !player.id().equals(ai.id()))
+                .filter(player -> player.status() == PlayerStatus.ACTIVE
+                        || player.status() == PlayerStatus.ALL_IN)
+                .count();
+        int distanceToDealer = Math.floorMod(table.dealerSeat() - ai.seat(), table.maxPlayers());
+        PokerAiStrategy.Context context = new PokerAiStrategy.Context(
+                ai.nickname(), ai.holeCards(), table.communityCards(), opponents,
+                table.contestablePot(ai.id()), Math.min(ai.chips(), table.callAmount(ai.id())), table.currentBet(), table.minRaise(),
+                table.bigBlind(), ai.chips(), ai.streetBet(), table.canRaise(ai.id()),
+                distanceToDealer <= 1);
+        return new AiTurn(table.version(), ai.id(), table.aiProfile().forSeat(ai.seat()), context);
     }
 
-    private void synchronizeAccounts(PokerTable table) {
+    private void playAiTurn(PokerTable table, AiTurn turn) {
+        // Only immutable copies leave the table lock. A concurrent leave or delete invalidates the result.
+        var decision = aiStrategy.decide(turn.context(), turn.profile());
+        table.access(() -> {
+            var actor = table.currentPlayer();
+            if (tables.get(table.id()) != table || table.version() != turn.version()
+                    || actor == null || !actor.ai() || !actor.id().equals(turn.playerId())) return null;
+            table.act(actor.id(), decision.action(), decision.raiseTo());
+            finishUpdate(table);
+            return null;
+        });
+    }
+
+    private List<AccountService.SeatUpdate> seatUpdates(PokerTable table) {
+        // Mid-hand balances exclude the pot. Only commit completed hands or waiting seats.
+        if (table.phase() != GamePhase.SHOWDOWN && table.phase() != GamePhase.WAITING) return List.of();
+        var updates = new java.util.ArrayList<AccountService.SeatUpdate>();
         for (PlayerState player : table.players()) {
             if (player.ai() || player.accountId() == null) continue;
-            // 手牌进行中 totalChips 不含已投入底池的筹码：此刻把余额落盘，服务一旦重启
-            // （牌局在内存里，重启即丢）账号就会停在手牌中途的数值，投进底池的钱既不在
-            // 账号也不在牌局，凭空消失。所以只在两局之间同步余额，崩溃时最多回退到
-            // 上一手结束时的快照。战绩记录同样只在 SHOWDOWN 时产生。
-            if (table.phase() == GamePhase.SHOWDOWN || table.phase() == GamePhase.WAITING) {
-                // 账号金币 = 钱包 + 本场比赛筹码（入座期间钱包和比赛筹码是分开记的）
-                accounts.updateBalance(player.accountId(), player.goldChips());
-            }
+            AccountService.HandResult hand = null;
             if (table.phase() == GamePhase.SHOWDOWN && table.participatedInHand(player.id())) {
-                int netChips = player.totalChips() - table.handStartingTotal(player.id());
-                accounts.recordHand(player.accountId(), new AccountService.HandResult(
-                        table.id(), table.name(), table.handNumber(),
+                hand = new AccountService.HandResult(table.id(), table.name(), table.handNumber(),
                         table.privateTable() ? "AI" : "HUMAN", table.handResult(player.id()),
-                        netChips, player.goldChips()));
+                        table.handNet(player), player.goldChips());
             }
+            updates.add(new AccountService.SeatUpdate(player.accountId(), player.goldChips(), hand));
+        }
+        return updates;
+    }
+
+    private void checkpoint(PokerTable table, List<AccountService.SeatUpdate> updates, boolean closed) {
+        try {
+            accounts.saveSeats(updates, table, closed);
+        } catch (RuntimeException failure) {
+            if (accounts.durableTables()) {
+                // Revert the unacknowledged command, including joins and seat reservations.
+                var previous = accounts.checkpoint(table.id());
+                accountTables.entrySet().removeIf(entry -> entry.getValue().equals(table.id())
+                        && (previous == null || previous.players().stream()
+                        .noneMatch(p -> entry.getKey().equals(p.accountId()))));
+                if (previous == null) tables.remove(table.id(), table);
+                else tables.replace(table.id(), table, previous);
+            }
+            throw failure;
         }
     }
 
-    private void ensureAccountAvailable(UUID accountId) {
-        boolean seated = tables.values().stream().flatMap(table -> table.access(table::players).stream())
-                .anyMatch(player -> accountId.equals(player.accountId()));
-        if (seated) throw new IllegalStateException("账号已有保留座位，请先继续原牌局");
+    private PlayerState seat(PokerTable table, String nickname, UUID accountId, UUID token, Integer buyIn) {
+        if (accountId == null || token == null) return table.join(nickname.trim(), buyIn);
+        if (accountTables.putIfAbsent(accountId, table.id()) != null)
+            throw new IllegalStateException("账号已有保留座位，请先继续原牌局");
+        try {
+            // Read the balance after claiming the seat, never reuse a pre-departure balance.
+            var identity = accounts.identity(accountId, token);
+            return table.join(accountId, identity.nickname(), buyIn, identity.chips());
+        } catch (RuntimeException error) {
+            accountTables.remove(accountId, table.id());
+            throw error;
+        }
+    }
+
+    private void releaseSeat(PokerTable table, PlayerState player) {
+        lastEmotes.remove(player.id());
+        if (player.accountId() != null) accountTables.remove(player.accountId(), table.id());
     }
 
     private TableViews.SessionView session(PokerTable table, PlayerState player) {
@@ -512,7 +554,13 @@ public class TableService {
     private void publish(UUID tableId) {
         PokerTable table = tables.get(tableId);
         if (table == null) return;
-        long version = table.advanceVersion();
-        messaging.convertAndSend("/topic/tables/" + tableId, new TableViews.TableEvent(tableId, version));
+        table.advanceVersion();
+        checkpoint(table, List.of(), false);
+        broadcast(table);
+    }
+
+    private void broadcast(PokerTable table) {
+        messaging.convertAndSend("/topic/tables/" + table.id(),
+                new TableViews.TableEvent(table.id(), table.version()));
     }
 }

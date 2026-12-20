@@ -14,6 +14,10 @@ public final class SquidObligation {
     private final UUID recipientId;
     private final int total;
     private int paid;
+    private int waived;
+
+    // Private constructor for the field-only checkpoint codec.
+    private SquidObligation() { this(null, null, 0); }
 
     public SquidObligation(UUID squidId, UUID recipientId, int amount) {
         this.squidId = squidId;
@@ -28,9 +32,17 @@ public final class SquidObligation {
     /** 已经赔出去的筹码。 */
     public int paid() { return paid; }
     /** 还欠多少筹码。 */
-    public int amount() { return total - paid; }
+    public int amount() { return total - paid - waived; }
     /** 这笔是否已经结清。 */
     public boolean settled() { return amount() <= 0; }
+
+    public int waived() { return waived; }
+
+    public int waiveRemaining() {
+        int remaining = amount();
+        waived += remaining;
+        return remaining;
+    }
 
     public void settle(int paid) {
         if (paid < 0 || paid > amount()) throw new IllegalArgumentException("赔付金额无效");

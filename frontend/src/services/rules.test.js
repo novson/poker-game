@@ -14,6 +14,7 @@ describe('poker action rules', () => {
   it('requires a full minimum raise and allows filling the whole stack', () => {
     expect(minimumRaiseTo(table)).toBe(60)
     expect(validRaise(table, player, 59)).toBe(false)
+    expect(validRaise(table, player, 60.5)).toBe(false)
     expect(validRaise(table, player, 60)).toBe(true)
     // 超过手里的筹码必须被拒
     expect(validRaise(table, player, 521)).toBe(false)

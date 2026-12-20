@@ -43,7 +43,7 @@ export function maxRaiseTo(table, player) {
 }
 
 export function validRaise(table, player, raiseTo) {
-  if (!Number.isFinite(raiseTo) || player?.canRaise === false) return false
+  if (!Number.isSafeInteger(raiseTo) || player?.canRaise === false) return false
   const chips = player?.chips || 0
   const streetBet = player?.streetBet || 0
   const payment = raiseTo - streetBet

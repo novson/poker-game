@@ -5,7 +5,7 @@
 
 ## 1. 项目一句话
 
-实时 2–6 人无限注德州扑克（NLH）Web 应用。Spring Boot 3 后端 + Vue 3 前端，STOMP WebSocket 推送状态版本，Docker Compose 一键部署到 `http://<host>:8088`。状态全部在 JVM 内存，重启即清空；账号与金额配置落盘为文件。
+实时 2–6 人无限注德州扑克（NLH）Web 应用。Spring Boot 3 后端 + Vue 3 前端，STOMP WebSocket 推送状态版本，Docker Compose 一键部署到 `http://<host>:8088`。默认使用内存牌桌和 JSON 账号；可选 SQLite 恢复模式见 §6。
 
 ## 2. 代码地图
 
@@ -85,10 +85,10 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 ### 3.1 WebSocket 只推版本号，不推状态
 `TableService.publish()` 广播 `TableEvent{tableId, version}`。客户端 `socket.js` 收到非 EMOTE 事件后调用 `onChange()`，由组件自己拉一次 REST 全量。
 **理由**：避免把底牌推送到公共频道泄露给其他玩家。
-**约束**：新增任何状态变更，必须在 `TableService` 业务方法末尾（**在 publish 之前**）调用 `synchronizeAccounts`/`runAiTurns` 等收尾动作。**禁止**把底牌字段加入广播事件。
+**约束**：牌桌操作通过 `finishUpdate` 完成结算、保存和版本广播。**禁止**把底牌字段加入广播事件。
 
 ### 3.2 牌桌状态机的边界
-- 牌桌修改使用 `PokerTable` 的 `synchronized` 方法。`PokerTable.access()` 将一次指令、AI 推进、账号结算、离桌清理和快照合并在同一个牌桌锁内；定时超时检查使用同一入口，**不允许**在 Controller / Service 重新加锁。
+- 牌桌修改使用 `PokerTable` 的 `synchronized` 方法。`PokerTable.access()` 将一次指令、AI 动作提交、账号结算、离桌清理和快照合并在同一个牌桌锁内；定时超时检查使用同一入口，**不允许**在 Controller / Service 重新加锁。
 - 阶段变更顺序：`WAITING → PRE_FLOP → FLOP → TURN → RIVER → SHOWDOWN → WAITING/SHOWDOWN`。
 - `SHOWDOWN` 期间仍允许补码/回收/重连/下一局；不允许 `act`。
 - **局中入座**：只要有空位，任何阶段都可以 `join`。新玩家 `PlayerState.status = SITTING`，不进 `activePlayers()/contenders()`，所以本手不发牌、不行动、不进底池与边池结算，下一局 `start()` 才转为 `ACTIVE` 参与。牌桌 `message` 会提示“已入座，下一局开始参与”。已满座仍然拒绝。
@@ -106,7 +106,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
     `PokerRoom.vue` 输入框 `:max` = `me.chips + me.streetBet`（没有 −1）。
   - AI/Advisor：`raiseTarget` 上限同样是 `streetBet + stack`（不是 −1），且**目标超过筹码时吸附到全押那一档**
     （不是停在「剩 1 枚」）；连全押都够不到最小加注时才返回 null。
-  - 文案：自定义加注填满时确认按钮显示「确认全押」；快捷加注被截断到全押档时标签改成「全押」。
+  - 文案：自定义加注填满时按钮显示「全押预览」，再打开确认框；快捷加注被截断到全押档时标签改成「全押」。
 
 ### 3.3 金额模型（三层：钱包 ⊃ 比赛筹码 ⊃ 桌上）
 - **金币三层**（2026-11-29 起）：账号金币（钱包）⊃ 本场比赛筹码 ⊃ 桌上筹码。`PlayerState` 对应四组数：
@@ -119,7 +119,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
   `min(totalChips, bankroll)`。游客的「钱包」是设置项 `totalChips` 的虚拟额度；AI 整份额度都算比赛筹码
   （`joinAi` 传 `totalChips` 作带入），这样 `autoTopUpAi()` 不用动。
 - `pay()` 扣桌上、累 streetBet 与 handBet，扣到 0 自动转 ALL_IN。
-- `win()` 直接加桌上（不算钱包；`synchronizeAccounts` 在两局之间把 `goldChips()` 写回账号）。
+- `win()` 直接加桌上（不算钱包；`seatUpdates` 和 `saveSeats` 在两局之间把 `goldChips()` 写回账号）。
 - `topUp/cashOut` 只在两局之间（`ensureBetweenHands`）可调、只在桌上 ↔ 比赛备用之间转，且桌上不能跌破 `minBuyIn`；
   **补码不能动钱包**。
 - **追加带入** `PokerTable.rebuy(playerId, amount)`：局间从钱包再拿一笔进比赛备用，`totalBuyIn += amount`。
@@ -192,11 +192,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
        │                            │                              │ phase = PRE_FLOP             │
        │                            │                              │ 发底牌 → 收盲注             │
        │                            │                              │ setCurrentTurnSeat(...)      │
-       │                            │ runAiTurns()                 │                              │
-       │                            │   (轮询 currentPlayer, AI?  │                              │
-       │                            │    → aiStrategy.decide(...)  │                              │
-       │                            │    → table.act(...))         │                              │
-       │                            │ synchronizeAccounts()        │                              │
+       │                            │ finishUpdate()               │                              │
        │                            │ publish(tableId)             │                              │
        │                            ├──────────────────────────────┴─────────────────────────────▶│ TABLE_UPDATED v=1
        │ ◀───────── TableView ─────────┤                                                       │
@@ -207,7 +203,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
        │                            ├─────────────────────────────▶│ 校验合法性                   │
        │                            │                              │ 若全部跟注 → advanceStreet() │
        │                            │                              │ 若只剩 1 人 → awardUncontested│
-       │                            │ runAiTurns()                 │                              │
+       │                            │ finishUpdate()               │                              │
        │                            │ publish(tableId)             │                              │
        │ ◀──── TableView ──────────┤ ├──────────────────────────────┴─────────────────────────────▶│ TABLE_UPDATED v=2
        │                            │                              │                              │
@@ -216,7 +212,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
        │                            │ showdown() / awardPot()      │                              │
        │                            │ phase = SHOWDOWN             │                              │
        │                            │ finishHand()                 │                              │
-       │                            │ synchronizeAccounts()        │                              │
+       │                            │ seatUpdates() + saveSeats()        │                              │
        │                            │ publish(tableId)             │                              │
        │ ◀──── TableView ──────────┤ ├──────────────────────────────┴─────────────────────────────▶│ TABLE_UPDATED v=N
        │                            │                              │                              │
@@ -225,9 +221,9 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 
 关键点：
 
-- **AI 回合循环**（`runAiTurns`）上限 500 次；正常一手牌 AI 行动 < 20 次。触发 500 上限说明状态机卡死，需要排查。
-- **每个服务指令完成后广播**：`runAiTurns()` 内的多次 AI 动作完成后统一发布版本号；不会逐个广播 AI 动作。
-- **`synchronizeAccounts` 在指令收尾时执行**：只有 SHOWDOWN / WAITING 才把余额写回账号（手牌进行中 `totalChips` 不含底池投入，写盘会在重启时丢掉底池里的钱）；只有 SHOWDOWN 才为参加了本手的玩家记录战绩。预约离桌的玩家先结算，之后释放座位，最后广播；战绩按牌桌和手数去重。
+- **AI 行动节奏**：`expireTurns` 每轮检查每桌最多推进一个 AI。私人桌 AI 轮到行动至少 750 ms 后才开始决策，调度间隔为 500 ms。
+- **每次行动单独广播版本**：在牌桌锁内复制决策上下文，锁外调用 `aiStrategy.decide`。重新进入锁后核对牌桌实例、版本和行动人，丢弃过期结果。前端从个人视图的 `lastAiAction` 读取动作和金额。
+- **`seatUpdates` 和 `saveSeats` 在指令收尾时执行**：只有 SHOWDOWN / WAITING 才把余额写回账号（手牌进行中 `totalChips` 不含底池投入，写盘会在重启时丢掉底池里的钱）；只有 SHOWDOWN 才为参加了本手的玩家记录战绩。预约离桌的玩家先结算，之后释放座位，最后广播；战绩按牌桌和手数去重。
 
 ### 3.7 错误响应统一格式
 
@@ -279,7 +275,7 @@ B=http://localhost:8080          # 以下所有示例的基点
 | POST | `/api/tables/{id}/join` | 可选账号 | 加入公开牌桌（牌局进行中有空位也可，下一局参与） |
 | GET | `/api/tables/{id}` | `playerId+token` | 本玩家可见全量状态 |
 | GET | `/api/tables/{id}/advice` | `playerId+token` | 策略建议（仅私人 AI 桌） |
-| POST | `/api/tables/{id}/reconnect` | `playerId+token` | 重连，刷新 `reconnectToken` |
+| POST | `/api/tables/{id}/reconnect` | `playerId+token` | 重连，沿用原座位的 `reconnectToken` |
 | POST | `/api/tables/{id}/start` | `playerId+token` | 开始下一局（≥2 人有筹码） |
 | POST | `/api/tables/{id}/actions` | `playerId+token` | 提交下注动作 |
 | POST | `/api/tables/{id}/leave` | `playerId+token` | 结算离桌；局中预约本手结束后释放座位 |
@@ -498,11 +494,11 @@ curl "$B/api/tables/$TABLE_ID?playerId=$PID&reconnectToken=$RT"
 > - **`version` 单调递增**，客户端用它丢弃过期响应（见 §5）。
 
 ```bash
-# 4. 断线后重连 —— 返回**新** token，旧的立即失效
+# 4. 断线后重连 —— 校验并返回现有 token
 curl -X POST $B/api/tables/$TABLE_ID/reconnect \
   -H 'Content-Type: application/json' \
   -d "{\"playerId\":\"$PID\",\"reconnectToken\":\"$RT\"}"
-# → SessionView（reconnectToken 已轮换，必须覆盖本地存储）
+# → SessionView（沿用原 reconnectToken）
 
 # 5. 开始下一局（仅当 phase∈{WAITING,SHOWDOWN} 且 ≥2 人有筹码）
 curl -X POST $B/api/tables/$TABLE_ID/start \
@@ -646,7 +642,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 
 `POST /api/tables/{id}/leave` 复用 `PlayerCommand`（`playerId + reconnectToken`），返回 `{pending, table}`。等待开局或摊牌后立即结算离桌，`pending=false`、`table=null`；局中返回 `pending=true` 及当前状态，直到本手结算后释放座位。离桌不会中途删除玩家的下注或全押资格。最后一名真人离开时清理牌桌并发 `version=-1`。
 
-牌桌访问错误的 `code` 语义见 §3.7。前端只对牌桌身份错误退出房间，普通下注校验错误仅提示；断线期间每 4 秒尝试拉取状态，恢复订阅后立即同步。
+牌桌访问错误的 `code` 语义见 §3.7。前端只对牌桌身份错误退出房间，普通下注校验错误仅提示；断线期间每 4 秒尝试拉取状态，恢复订阅或切回前台时丢弃旧轮询结果并立即同步。好友桌和等待 AI 行动的私人桌连续两次检查版本不变时也补拉快照。
 
 ### 4.6 关键校验
 
@@ -726,6 +722,13 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 
 ## 6. 数据持久化与配置
 
+设置 `POKER_DATABASE_FILE` 启用单实例 SQLite，部署与回退要求见 README。未设置时沿用下表默认配置。
+`GameStore` 的 accounts 按账号保存含战绩的 JSON，active_tables 按牌桌保存内部快照，chip_ledger 记录账号余额增减。
+普通牌局指令在牌桌锁内生成快照，余额、战绩、流水和牌桌写入同一事务后才广播。失败恢复上次已提交快照。
+牌堆与玩家状态采用专用字段编解码器，clock 和 deckFactory 是运行时依赖。切勿把内部快照直接返回客户端。
+改动持久化字段时核对 SCHEMA 和迁移路径，运行 SqliteRecoveryTest。管理员跨桌批量重设仍逐桌执行。
+
+
 | 文件 | 内容 | 写入位置 | 备注 |
 |---|---|---|---|
 | `accounts.json` | 全部账号 + 历史 100 手战绩 | `STATE_DIRECTORY/accounts.json` 或 `data/accounts.json` | JSON 原子写（先 .tmp 再 ATOMIC_MOVE） |
@@ -790,9 +793,12 @@ mvn -B spring-boot:run
 
 ## 9. 已知待办与边界
 
-- 牌桌状态在 JVM 内存，**不支持水平扩容**。
+- 两种存储模式均为单实例，**不支持水平扩容**。
 - 无盲注结构变化 / 无多桌大厅聚合 / 无观察者 / 无聊天。
-- AI 决策使用蒙特卡洛（260 次）+ 启发式阈值；策略建议同理（900 次）但仅参考用。
+- 单挑河牌枚举 990 种对手底牌，其余情况用蒙特卡洛抽样（AI 入门 80 次、标准 260 次、进阶 650 次、建议 900 次）。跟注成本和可争夺底池按玩家筹码封顶。
+- 私人桌创建参数 `aiProfile` 支持 `level`（EASY、STANDARD、ADVANCED）和 `style`（BALANCED、TIGHT、AGGRESSIVE、MIXED）。省略时使用标准均衡。
+- 个人视图的 `myHandCategory` 只根据请求者自己的底牌和公共牌计算，禁止写入广播。
+- 复盘只向参与该手的座位下发。只记录公开行动、公共牌、底池和结果，不写入底牌。
 - 行动倒计时到 0 由服务端每 500ms 检查：无跟注金额则自动 CHECK，否则 FOLD；暂离与断线仍会计时。
 - README 中关于"不支持全押/边池/账号/重连"的描述已过时，**真实能力以本文件为准**。
 
@@ -840,9 +846,9 @@ mvn -B spring-boot:run
 
 1. 客户端没刷新 → 看 STOMP `connected` 是否 true；用 `wscat -c ws://host/ws` 测裸连接。
 2. 客户端显示 `version` 在涨但 UI 没变 → 检查 `App.vue:refresh()` 是否有未捕获异常。
-3. AI 不动 → 检查 `runAiTurns` 是否触发 500 上限；临时把 `simulations` 调到 50 加速排查。
+3. AI 不动 → 检查定时任务 `expireTurns`、`aiReady`、服务端决策异常日志和浏览器收到的牌桌版本。
 4. 边池对不上 → 加日志到 `PokerTable.showdown()`，打印 `levels / contributors / eligible / best / winners`。
-5. 重连后状态错位 → 注意 `reconnect()` 会返回**新**的 `reconnectToken`，前端必须用返回值的 token 覆盖 localStorage。
+5. 重连后状态错位 → 核对牌桌、座位和本地保存的 reconnectToken 是否对应。
 
 ## 12. 改动 cookbook（按场景查表）
 
@@ -907,7 +913,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 ```
 
 不需要改代码、不需要 `mvn package`、不需要换新 jar、前端 dist 更不用动。
-两点：**重启会清空内存里的牌局**，改之前先 `curl /api/tables` 看一眼；
+两点：**默认 JSON 模式重启会清空内存里的牌局**，改之前先 `curl /api/tables` 看一眼；
 **env 文件一旦丢失或该行被删，管理后台就是彻底 401**，不会再回退到任何默认口令。
 
 ### 12.7 改行动倒计时 / 超时行为 — 🟡
@@ -969,8 +975,8 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 - 赔付会**改变桌上筹码**，但不影响下注额（`transferChips()` 不动 `streetBet/handBet`）。
 - **AI 与离桌者必须能自动结清**：AI 不可能去点「结算赔付」按钮；欠款中离桌的人离桌后也没人能替它结。
   两者都要么动用备用筹码付清、要么赔光后免除，否则 `squidPenaltyPending` 永久为 true，牌桌再也开不了下一局。
-  离桌结算在 `removeLeavingPlayers()` 里做（`settleSquidDebtBeforeLeaving()`），
-  因此**离桌者的最终余额要在 `finishUpdate()` 里补写一次账号**（离桌时可能刚动过筹码）。
+  服务层先调用 `settleDepartingDebts()`，再通过 `saveSeats()` 一次落盘双方余额和战绩，最后释放座位。
+  同一手补赔更新原战绩，计算盈亏扣除追加带入。账单满足应赔 = 实付 + 免除 + 欠款。
 
 **测试**：`backend/.../domain/PokerTableSquidTest.java`（18 例，含 AI 自动赔付 / 离桌结清）、
 `frontend/src/components/PokerRoom.squid.test.js`（10 例）、
@@ -1000,10 +1006,10 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 推送只有 `{tableId, version, type}`（EMOTE 例外）。看到 UI 不更新先怀疑：是不是没在收到事件后调 REST 拉全量（§3.1 / §5.1）。
 
 ### 13.6 锁边界：不要在 Controller/Service 另加 `synchronized`
-`PokerTable.access()` 是唯一事务入口，已把指令、AI 推进、账号结算、离桌清理合并进同一把锁。外部再包一层锁会死锁或导致 AI 轮询期间读到半状态。
+`PokerTable.access()` 是唯一事务入口，已把指令、AI 动作提交、账号结算、离桌清理合并进同一把锁。外部再包一层锁会死锁或导致 AI 轮询期间读到半状态。
 
-### 13.7 `reconnectToken` 每次重连都会轮换
-`reconnect()` 返回**新** token；前端若继续用旧 token，下一次请求直接 `INVALID_SESSION` 被踢回大厅。**必须**用返回值覆盖 localStorage。
+### 13.7 重连沿用原座位凭证
+`TableServiceReconnectTest` 校验重连后沿用原 token。重连不踢掉原设备，禁止将 token 放入公共广播。
 
 ### 13.8 版本守卫不可绕过
 任何来源的 `TableView`（REST 返回、STOMP 触发的刷新、乐观更新）都要经 `applyTable()` → `shouldApplyTable()` 版本比对，否则迟到的旧响应会**覆盖**新状态。
@@ -1160,39 +1166,24 @@ Do not commit `.env` files, credentials, admin tokens, or SSH keys. Configure al
 
 ### 14.1 流程
 
-1. **test-backend / test-frontend**：云端并行跑 `mvn -B test`（89 例）与 `npm ci && npm test`（106 例），全部在 GitHub runner 上，服务器零负载。
-2. **build**：全绿后 `mvn -DskipTests package` + `npm run build`，上传 `deploy-bundle` artifact（jar + dist，保留 7 天）。同时用 `git diff <before> HEAD` 判断是否改到 `backend/`，输出 `backend-changed`。
-3. **deploy-frontend**：**总是执行、全自动**。打包 dist → scp → 服务器上备份旧 dist 到 `/opt/poker-game/backups/<时间戳>-actions-frontend/` → 原子换目录。不重启后端，不清牌局。
-4. **deploy-backend**：仅当 `backend-changed == true` 才执行，挂在 `environment: production` 上。
-   **2026-11-06 起去掉了人工门禁**：`production` environment 只保留 `branch_policy`
-   （自定义分支策略，仅 `main` 可部署），不再有 `required_reviewers`，`wait_timer` 为 null。
-   确认：备份旧 jar → 替换 → `systemctl restart poker-game` → 轮询 `/actuator/health` 最多 60 秒，失败自动打出 `journalctl` 最后 50 行。
+- PR 和手动 `check` 只验证。推送 main 按完整提交区间判定范围。文档和测试变更不发布。
+- 手动可选 `frontend`、`backend`、`both`。仅 main 可发布。找不到比较基准时停止，手动选择范围。
+- 测试、构建、发布脚本模拟检查全部通过后，发布任务使用 production 环境，服务器用 flock 串行执行。
+- 前端使用 dist，后端上传源码在服务器构建。联合发布先校验后端健康与金额配置，再切换前端并检查首页。
+- 服务器脚本依赖 bash、flock、python3、curl、cmp、Maven、JDK 17、systemd。部署私钥使用仓库 Secret `DEPLOY_SSH_KEY`。
 
-### 14.2 凭据与配置
+### 14.2 牌桌保护
 
-- 仓库 Secret：`DEPLOY_SSH_KEY`（部署私钥 `id_ed25519_139_224_254_109` 的加密副本，服务端公钥经 libsodium sealed box 加密上传）。**换私钥要重新生成这个 Secret**。
-- 服务器凭据仍只在服务端；workflow 用 `ssh-keyscan` 做 TOFU 写入 runner 的 known_hosts，runner 是一次性的，不落盘。
-- `production` 环境保护：Settings → Environments → production，**只有分支策略**（自定义策略，仅 `main` 可部署），
-  **没有 required reviewer**（2026-11-06 移除），`wait_timer` 为空 → 推上去自动部署。
-- 构建产物 jar 名固定 `poker-backend-1.0.0.jar`；后端健康检查走 `127.0.0.1:18080`（与生产 systemd 环境一致）。
+后端替换前，从服务器本机 /etc/poker-game.env 读取管理员配置，查询全部牌桌。只有明确返回空列表才继续。
+私人桌、等待中及摊牌中的桌子也会拦截。检查失败时关闭发布，清桌后重试。检查与重启间不冻结新建桌。
+若有发布被拦截、取消或失败，后续 push 的比较区间不会自动补齐遗漏组件，请从最新 main 手动选择相应范围。
 
-### 14.3 日常使用
+### 14.3 验证与回滚
 
-- **只改前端**：push 后等全绿即上线，无需任何人工操作。
-- **改了后端**：push 后测试 + build 全绿即**自动部署**，无需任何人工确认
-  （`production` environment 的 `required_reviewers` 已于 2026-11-06 移除）。
-  典型耗时：推送 → 全绿 2 分 08 秒 → 部署完成再 1 分 16 秒，**合计约 3 分半**。
-  如果还想手动拦一道，走 API 批准：
-  ```bash
-  RUN=<run_id>
-  ENV_ID=$(gh api repos/:owner/:repo/actions/runs/$RUN/pending_deployments --jq '.[0].environment.id')
-  printf '{"environment_ids":[%s],"state":"approved","comment":"approve"}' "$ENV_ID" > /tmp/approve.json
-  gh api -X POST repos/:owner/:repo/actions/runs/$RUN/pending_deployments --input /tmp/approve.json
-  ```
-  注意：参数是 `state`（不是 `action`），且必须用 `--input` 传 JSON body。
-- **回滚**：服务器上从 `/opt/poker-game/backups/<时间戳>-actions-*/` 取旧 dist/jar 还原；jar 回滚后记得 `systemctl restart poker-game`。
-- **重跑**：Actions 页面 Re-run failed jobs 即可，前端部署是幂等的（先备份后替换）。
-- 并发控制：同一分支新 push 会取消还在跑的旧 run（`concurrency` 配置），不会出现旧产物覆盖新产物。
+运行 `bash .github/scripts/test-release.sh` 模拟范围选择、拦截、正常发布及回滚。
+备份目录位于 /opt/poker-game/backups/，target-commit 是本次目标提交。发布失败时恢复已切换组件，
+后端还原后重启、复检。回滚成功时任务仍失败，检查 RESTORED / RESTORE_FAILED 日志。仅还原程序，不还原数据。
+进程强杀或主机掉电时需人工核对备份。生产机实际配置以发布时核实为准。
 
 ### 14.4 生产环境事实核对（2026-11-04）
 

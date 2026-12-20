@@ -1,6 +1,7 @@
 package com.example.poker.service;
 
 import com.example.poker.domain.ActionType;
+import com.example.poker.domain.AiProfile;
 import com.example.poker.domain.Card;
 import com.example.poker.domain.Rank;
 import com.example.poker.domain.Suit;
@@ -77,6 +78,38 @@ class PokerAiStrategyTest {
 
         assertThat(aces.action()).isEqualTo(ActionType.ALL_IN);
         assertThat(weak.action()).isEqualTo(ActionType.FOLD);
+    }
+
+    @Test
+    void enumeratesAllRiverHandsIncludingSplitPotsEvenWithOneSimulation() {
+        var board = List.of(card(Rank.TWO, Suit.SPADES), card(Rank.TWO, Suit.HEARTS),
+                card(Rank.TWO, Suit.CLUBS), card(Rank.TWO, Suit.DIAMONDS), card(Rank.THREE, Suit.HEARTS));
+        var hole = List.of(card(Rank.KING, Suit.CLUBS), card(Rank.FOUR, Suit.DIAMONDS));
+        // 38 cards below K, three remaining kings, four aces.
+        assertThat(new PokerAiStrategy(new Random(1), 1).estimateEquity(hole, board, 1))
+                .isEqualTo((703 + 117 * 0.5) / 990);
+    }
+
+    @Test
+    void neverFoldsAnUnbeatableBoardToAnAllIn() {
+        var board = List.of(card(Rank.TEN, Suit.HEARTS), card(Rank.JACK, Suit.HEARTS),
+                card(Rank.QUEEN, Suit.HEARTS), card(Rank.KING, Suit.HEARTS), card(Rank.ACE, Suit.HEARTS));
+        var hole = List.of(card(Rank.TWO, Suit.CLUBS), card(Rank.THREE, Suit.DIAMONDS));
+        assertThat(strategy(12).decide(context(hole, board, 1, 1000, 1000, 1000, false)).action())
+                .isEqualTo(ActionType.ALL_IN);
+    }
+
+    @Test
+    void stylesChangeMarginalCallsWithoutChangingRiverEquity() {
+        var board = List.of(card(Rank.TWO, Suit.SPADES), card(Rank.TWO, Suit.HEARTS),
+                card(Rank.TWO, Suit.CLUBS), card(Rank.TWO, Suit.DIAMONDS), card(Rank.THREE, Suit.HEARTS));
+        var hole = List.of(card(Rank.TEN, Suit.CLUBS), card(Rank.FOUR, Suit.DIAMONDS));
+        var spot = new PokerAiStrategy.Context("A", hole, board, 1, 630, 370, 370, 20, 20, 1000, 0, false, true);
+        var tight = strategy(8).decide(spot, new AiProfile(AiProfile.Level.ADVANCED, AiProfile.Style.TIGHT));
+        var loose = strategy(8).decide(spot, new AiProfile(AiProfile.Level.ADVANCED, AiProfile.Style.AGGRESSIVE));
+        assertThat(tight.equity()).isEqualTo(loose.equity());
+        assertThat(tight.action()).isEqualTo(ActionType.FOLD);
+        assertThat(loose.action()).isEqualTo(ActionType.CALL);
     }
 
     private PokerAiStrategy strategy(long seed) {

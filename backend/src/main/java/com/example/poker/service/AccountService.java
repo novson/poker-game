@@ -1,6 +1,7 @@
 package com.example.poker.service;
 
 import com.example.poker.dto.AccountViews;
+import com.example.poker.domain.PokerTable;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,21 +39,53 @@ public class AccountService {
     private final ObjectMapper mapper;
     private final PokerSettings settings;
     private final Path storageFile;
+    private final GameStore store;
     private final Map<UUID, StoredAccount> accounts = new LinkedHashMap<>();
     private final SecureRandom random = new SecureRandom();
 
     @Autowired
     public AccountService(ObjectMapper mapper, PokerSettings settings,
-                          @Value("${poker.accounts-file:}") String configuredFile) {
+                          @Value("${poker.accounts-file:}") String configuredFile,
+                          @Value("${poker.database-file:}") String database) {
+        this(mapper, settings, resolveStorageFile(configuredFile), database.isBlank() ? null : Path.of(database));
+    }
+
+    public AccountService(ObjectMapper mapper, PokerSettings settings, String configuredFile) {
         this(mapper, settings, resolveStorageFile(configuredFile));
     }
 
     AccountService(ObjectMapper mapper, PokerSettings settings, Path storageFile) {
+        this(mapper, settings, storageFile, null);
+    }
+
+    AccountService(ObjectMapper mapper, PokerSettings settings, Path storageFile, Path database) {
         this.mapper = mapper;
         this.settings = settings;
         this.storageFile = storageFile;
-        load();
+        if (database == null) {
+            store = null;
+            load(false);
+        } else {
+            if (storageFile != null && database.toAbsolutePath().normalize().equals(storageFile.toAbsolutePath().normalize()))
+                throw new IllegalArgumentException("数据库与旧账号文件不能共用路径");
+            store = new GameStore(database, () -> {
+                load(true);
+                return accounts;
+            });
+            accounts.clear();
+            accounts.putAll(store.accounts());
+        }
     }
+
+    synchronized List<PokerTable> restoredTables() {
+        return store == null ? List.of() : store.tables();
+    }
+
+    synchronized PokerTable checkpoint(UUID id) {
+        return store == null ? null : store.recover(id);
+    }
+
+    boolean durableTables() { return store != null; }
 
     public synchronized AccountViews.AccountSession create(String rawNickname) {
         String nickname = normalizeNickname(rawNickname);
@@ -216,6 +249,49 @@ public class AccountService {
         persist();
     }
 
+    record SeatUpdate(UUID accountId, int chips, HandResult hand) {}
+
+    // One snapshot per table command. A later penalty adjusts the original hand in place.
+    synchronized void saveSeats(List<SeatUpdate> updates) {
+        saveSeats(updates, null, false);
+    }
+
+    synchronized void saveSeats(List<SeatUpdate> updates, PokerTable table, boolean closed) {
+        Map<UUID, StoredAccount> changes = new LinkedHashMap<>();
+        for (var update : updates) {
+            var account = require(update.accountId());
+            if (update.chips() < 0) throw new IllegalArgumentException("账号筹码不能为负数");
+            var hands = account.hands();
+            var result = update.hand();
+            if (result != null) {
+                var last = hands.isEmpty() ? null : hands.get(hands.size() - 1);
+                boolean same = last != null && last.tableId().equals(result.tableId())
+                        && last.handNumber() == result.handNumber();
+                if (!same || last.netChips() != result.netChips()) {
+                    var revised = new ArrayList<>(hands);
+                    if (same) revised.remove(revised.size() - 1);
+                    revised.add(new StoredHand(same ? last.id() : UUID.randomUUID(),
+                            same ? last.playedAt() : Instant.now(), result.tableId(), result.tableName(),
+                            result.handNumber(), result.mode(), normalizeResult(result.result()),
+                            result.netChips(), result.endingChips()));
+                    hands = List.copyOf(revised);
+                }
+            }
+            if (hands != account.hands() || account.chips() != update.chips())
+                changes.put(account.id(), new StoredAccount(account.id(), account.token(), account.nickname(),
+                        update.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), hands));
+        }
+        if (changes.isEmpty()) {
+            if (store != null && table != null) store.save(null, table, closed);
+            return;
+        }
+        var snapshot = new LinkedHashMap<>(accounts);
+        snapshot.putAll(changes);
+        if (store != null) store.save(snapshot, table, closed);
+        else persist(snapshot);
+        accounts.putAll(changes);
+    }
+
     private String normalizeResult(String result) {
         if ("WIN".equals(result) || "TIE".equals(result) || "LOSS".equals(result)) return result;
         throw new IllegalArgumentException("无效牌局结果");
@@ -301,25 +377,46 @@ public class AccountService {
                 actual.getBytes(StandardCharsets.UTF_8));
     }
 
-    private void load() {
-        if (storageFile == null || !Files.isRegularFile(storageFile)) return;
+    private void load(boolean importing) {
+        if (storageFile == null || Files.notExists(storageFile)) return;
         try {
             Snapshot snapshot = mapper.readValue(storageFile.toFile(), Snapshot.class);
-            if (snapshot.accounts() != null)
-                snapshot.accounts().forEach(account -> accounts.put(account.id(), account));
+            if (importing && (snapshot.version() != FORMAT_VERSION || snapshot.accounts() == null))
+                throw new IOException("旧账号文件结构或版本不匹配");
+            if (snapshot.accounts() == null) return;
+            for (var account : snapshot.accounts()) {
+                if (importing && (account.id() == null || account.token() == null || account.nickname() == null
+                        || account.hands() == null || account.chips() < 0 || accounts.containsKey(account.id())))
+                    throw new IOException("旧账号数据缺失或重复");
+                accounts.put(account.id(), account);
+            }
         } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("账号数据读取失败: " + storageFile, exception);
         }
     }
 
     private void persist() {
+        if (store == null) {
+            persist(accounts);
+            return;
+        }
+        try {
+            store.save(accounts, null, false);
+        } catch (RuntimeException failure) {
+            accounts.clear();
+            accounts.putAll(store.accounts());
+            throw failure;
+        }
+    }
+
+    private void persist(Map<UUID, StoredAccount> snapshot) {
         if (storageFile == null) return;
         try {
             Path parent = storageFile.toAbsolutePath().getParent();
             if (parent != null) Files.createDirectories(parent);
             Path temporary = storageFile.resolveSibling(storageFile.getFileName() + ".tmp");
             mapper.writerWithDefaultPrettyPrinter().writeValue(temporary.toFile(),
-                    new Snapshot(FORMAT_VERSION, List.copyOf(accounts.values())));
+                    new Snapshot(FORMAT_VERSION, List.copyOf(snapshot.values())));
             try {
                 Files.move(temporary, storageFile, StandardCopyOption.REPLACE_EXISTING,
                         StandardCopyOption.ATOMIC_MOVE);
@@ -344,7 +441,7 @@ public class AccountService {
                              String result, int netChips, int endingChips) {}
 
     private record Snapshot(int version, List<StoredAccount> accounts) {}
-    private record StoredAccount(UUID id, UUID token, String nickname, int chips, String loginCodeHash,
+    record StoredAccount(UUID id, UUID token, String nickname, int chips, String loginCodeHash,
                                  Instant createdAt, Instant lastSeenAt, List<StoredHand> hands) {}
     private record StoredHand(UUID id, Instant playedAt, UUID tableId, String tableName,
                               long handNumber, String mode, String result,

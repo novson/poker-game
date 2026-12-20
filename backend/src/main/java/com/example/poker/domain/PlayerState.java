@@ -28,6 +28,9 @@ public final class PlayerState {
     private PlayerStatus status = PlayerStatus.SITTING;
     private final List<Card> holeCards = new ArrayList<>(2);
 
+    // Private constructor for the field-only checkpoint codec.
+    private PlayerState() { this(null, null, "", 0, 0, false); }
+
     public PlayerState(UUID id, UUID reconnectToken, String nickname, int seat, int chips, boolean ai) {
         this(id, reconnectToken, null, nickname, seat, chips, 0, ai);
     }

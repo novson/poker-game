@@ -10,3 +10,8 @@ frontend/dist/
 .workbuddy/
 .env
 
+
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
