@@ -39,30 +39,13 @@ if not token:
 url = urllib.parse.urlsplit(sys.argv[2])
 if url.hostname != '127.0.0.1':
     sys.exit('Expected loopback API')
-import os, time
-def snapshot():
-    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=5)
-    conn.request('GET', '/api/admin/tables', headers={'X-Admin-Token': token})
-    response = conn.getresponse()
-    if response.status != 200:
-        sys.exit('Table check failed')
-    tables = json.load(response)
-    conn.close()
-    if not isinstance(tables, list):
-        sys.exit('Invalid table list')
-    return tables
-
-tables = snapshot()
-if os.environ.get('CLOSE_FINISHED_ONCE') == '1':
-    if any(not isinstance(t, dict) or t.get('phase') != 'SHOWDOWN' or not t.get('id') for t in tables):
-        sys.exit('Deployment blocked: not all tables are at showdown.')
-    time.sleep(3)
-    if snapshot() != tables:
-        sys.exit('Deployment blocked: tables changed.')
-    # Legacy server settles at showdown. Restart closes its in-memory seats together.
-    print('SHOWDOWN_ONLY verified twice: total=%d private=%d' %
-          (len(tables), sum(t['privateTable'] is True for t in tables)))
-elif tables:
+conn = http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+conn.request('GET', '/api/admin/tables', headers={'X-Admin-Token': token})
+response = conn.getresponse()
+if response.status != 200:
+    sys.exit('Table check failed')
+tables = json.load(response)
+if tables != []:
     sys.exit('Deployment blocked: tables still exist. Retry after all tables close.')
 PY
 }
