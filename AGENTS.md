@@ -148,6 +148,11 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
   就看到 10 秒自动开始倒计时，其他场景保留原提示。判断一律走
   `rules.showdownHoldRemaining(table, now)`，别在组件里直接比时间戳。
 - 无人争抢时 `showdownBestCards` 为空 → 不做赢牌高亮（公共牌都未必发全，不要事后补算 bestFive）。
+- **摊牌文案带牌型点数**（2026-12-15）：`domain/HandDescription.describe(HandValue, bestFive)` 生成
+  「三条 Q」「两对 A 和 9」「A 高顺子」「黑桃同花」这类描述，牌桌消息形如
+  「Alice 以三条 Q 赢得主池 120」。`HandCategory.label()` 只有类别名（「三条」），
+  单独用说不清是哪三条 —— 改文案时用 `HandDescription`，别退回 `category().label()`。
+  点数从 `HandValue.kickers()` 取（同花/同花顺的花色从最佳五张里取）。
 
 ### 3.4 认证三件套
 - **牌桌内**：`playerId + reconnectToken`（REST + STOMP 都用，挂在 URL 参数或 body）。
@@ -990,6 +995,45 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 
 ### 13.8 版本守卫不可绕过
 任何来源的 `TableView`（REST 返回、STOMP 触发的刷新、乐观更新）都要经 `applyTable()` → `shouldApplyTable()` 版本比对，否则迟到的旧响应会**覆盖**新状态。
+
+### 13.9 移动端座位是绝对定位在牌桌外侧的
+**结构事实（一直成立）**：CSS 里 `.seat-1/2`、`.seat-4/5` 是绝对定位在牌桌**外侧**的，
+会往牌桌左右多探出（当前 `-31px`），这部分空间必须由 `roomLayout.sideSpace` 预留。
+`PokerRoom.vue` 用 `ResizeObserver` 的 `entry.contentRect` 算 `roomLayout(width, height, compact)`，
+而 **contentRect 不含 padding** —— 移动端 `.table-stage` 的左右 padding（当前 38px）不计入可用宽度，
+所以三处（`.table-stage` padding、`roomLayout.js` 的 compact `sideSpace`（当前 76）、座位外扩量）
+必须一起算，否则场景装不下座位探出量 → 牌桌被推出屏幕、底牌被 flex 压扁。
+改任一处都要重测 320/360/390/414 四个宽度。
+
+**历史（已回退，勿照抄）**：2026-12-15 曾在 `d963b87` 里把这三处一起改成
+「padding 4px + sideSpace 92 + 座位外扩 16px」，并加了 `roomLayout.test.js` 的回归用例。
+**该批改动已于 2026-12-20 被 `5ce68dd` 整体回退**（用户反馈真机显示有问题），
+当前代码回到 `328b7f5` 的状态：`sideSpace` 76、座位外扩 -31px、`.table-stage` padding 38px。
+原始改动仍在 `d963b87` 里，需要时可以从那取，但要**先在真机验证**再上。
+
+### 13.10 Chrome headless 截图的视口骗人（Windows）
+`chrome --headless --window-size=390,844 --screenshot` 在 Windows 上**实际视口被强制成 504px**，
+输出图像却是 390px —— 相当于「按 504 布局渲染、裁掉右侧 114px」。
+看到「右侧被切」很可能只是这个假象，**别直接当 bug 改**。
+**正确测法**：用 Playwright 的 `browser.newContext({ viewport:{width:390,height:844}, isMobile:true, hasTouch:true })`
+—— 它的视口是真的（`documentElement.clientWidth` 就是 390），`page.screenshot()` 也不会裁。
+（备选：页面里塞一个 390×844 的 `<iframe src="/">`（同源，媒体查询按 iframe 宽度生效），
+用 `frame.contentDocument` 量 `getBoundingClientRect()`。）
+本项目的排查脚本在 `.workbuddy/`（gitignore）：`measure_lobby*.mjs` / `measure_prod_lobby.mjs`。
+Playwright 在 npx 缓存里可用（`C:/Users/User/AppData/Local/npm-cache/_npx/*/node_modules/playwright`），
+配 `chromium.launch({ channel: 'chrome' })`。
+
+**这个假象已经骗过一次（2026-12-18 复查）**：曾据 headless 截图报「移动端大厅横向溢出 —— 390px 下
+『NLH 灵活桌型』『创建你的牌桌』卡片、桌型 tab、人数/带入输入框都被切了一半」。
+用 Playwright 真视口重测**本地 dist 与生产站点**（320/390/414，默认 / 更多设置展开 / AI 私人桌+鱿鱼 /
+账号面板 / 管理面板 / 存档横幅 共 12 种状态）—— **`documentElement.scrollWidth == clientWidth`、
+越界元素 0、被裁元素 0**，全部正常，没有 bug。上一轮报的「被切」就是 504 布局裁到 390 截图：
+按 504 视口量，`.create-card` 右缘 492（被 390 裁掉 102px）、`.create-mode button:last-child` 右缘 477
+（裁掉 87px），与当时描述的「切了一半」完全吻合。
+**教训**：**任何「手机端被裁/溢出」的结论，必须先用 Playwright 真视口复核 `scrollWidth vs clientWidth`
+再动手改 CSS**——否则会去修一个不存在的 bug。
+（反过来说：真视口量出来「没溢出」也不能证明手机上手感没问题，**用户真机反馈优先于自动化测量**。
+2026-12-20 用户反馈 12-15 那批改动显示有问题，就是真视口测不出、只有真机能发现的情况。）
 
 ### 13.8.1 生产由 systemd 托管：重启一律用 `systemctl`
 服务器上装了 `poker-game.service`（`enabled` + `active`），**不要**再手动 `runuser ... nohup java -jar` 去起：
