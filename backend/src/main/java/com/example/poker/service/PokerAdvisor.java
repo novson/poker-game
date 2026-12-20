@@ -91,14 +91,20 @@ public final class PokerAdvisor {
     }
 
     private Integer raiseTarget(Context context, boolean strong) {
-        int maxTarget = context.streetBet() + context.stack() - 1;
+        // 加注上限就是「筹码全押」那一档（之前是 −1）。建议加注到填满时由服务端按全押处理，
+        // 玩家点「建议」不会再莫名剩下 1 枚筹码。
+        int allInTarget = context.streetBet() + context.stack();
         int minimumTarget = context.currentBet() + context.minRaise();
-        if (minimumTarget > maxTarget) return null;
+        // 连全押都够不到最小加注 → 建议不出加注
+        if (allInTarget < minimumTarget) return null;
         int desiredRaise = Math.max(context.minRaise(),
                 strong ? context.pot() * 3 / 4 : context.pot() / 2);
         int step = Math.max(1, context.bigBlind());
         int rounded = ((Math.max(step, desiredRaise) + step - 1) / step) * step;
-        return Math.min(maxTarget, Math.max(minimumTarget, context.currentBet() + rounded));
+        int target = context.currentBet() + rounded;
+        // 想加的数额超过筹码 → 吸附到全押那一档，不要再留 1 枚
+        if (target >= allInTarget) return allInTarget;
+        return Math.max(target, minimumTarget);
     }
 
     public record Context(List<Card> holeCards, List<Card> communityCards, int opponents,

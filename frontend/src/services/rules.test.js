@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { callAmount, canAllIn, canAutoStartNextHand, canStart, isSquidPayer, minimumRaiseTo,
+import { callAmount, canAllIn, canAutoStartNextHand, canStart, isSquidPayer, maxRaiseTo, minimumRaiseTo,
   playersNeedingTopUp, quickRaiseTo, shouldAutoOpenTopUp, showdownHoldRemaining,
   squidPenaltyPaidBy, squidPenaltyPending, squidPenaltyPrompt, topUpWaitPrompt, validRaise } from './rules'
 
@@ -11,12 +11,39 @@ describe('poker action rules', () => {
     expect(callAmount(table, player)).toBe(20)
   })
 
-  it('requires a full minimum raise and keeps one chip behind', () => {
+  it('requires a full minimum raise and allows filling the whole stack', () => {
     expect(minimumRaiseTo(table)).toBe(60)
     expect(validRaise(table, player, 59)).toBe(false)
     expect(validRaise(table, player, 60)).toBe(true)
-    expect(validRaise(table, player, 520)).toBe(false)
+    // 超过手里的筹码必须被拒
+    expect(validRaise(table, player, 521)).toBe(false)
+    // 填满全部筹码（streetBet 20 + chips 500 = 520）等同于全押，合法
+    expect(validRaise(table, player, 520)).toBe(true)
     expect(validRaise(table, { ...player, canRaise: false }, 60)).toBe(false)
+  })
+
+  it('treats a fill that is below the minimum raise as a legal short all-in', () => {
+    // table: currentBet 40、minRaise 20 → 最小加注到 60。
+    // 手里只剩 5 枚时，填到 45（streetBet 40 + chips 5）既是全押，
+    // 又因为幅度不够最小加注而属于「短全押」——和点「全押」按钮语义一致，合法。
+    const short = { streetBet: 40, chips: 5 }
+    expect(validRaise(table, short, 45)).toBe(true)
+    // 填得比手里的筹码还多仍然不行
+    expect(validRaise(table, short, 46)).toBe(false)
+    // 填到比当前注额还低的数不构成加注
+    expect(validRaise(table, short, 44)).toBe(false)
+  })
+
+  it('caps quick raises at the whole stack instead of leaving one chip behind', () => {
+    const raiseTable = { ...table, pot: 100, bigBlind: 20 }
+    expect(quickRaiseTo(raiseTable, player, 0.5)).toBe(100)
+    expect(quickRaiseTo(raiseTable, player, 1)).toBe(160)
+    // 筹码少到连最小加注都够不到：给不出快捷加注
+    expect(quickRaiseTo(raiseTable, { ...player, chips: 35 }, 1)).toBeNull()
+    // 快捷加注被筹码截断时应当正好落在全押那一档，而不是停在「剩 1 枚」
+    const capped = quickRaiseTo(raiseTable, { ...player, chips: 50 }, 1)
+    expect(capped).toBe(70)
+    expect(capped).toBe(maxRaiseTo(raiseTable, { ...player, chips: 50 }))
   })
 
   it('allows a locked player to go all-in only as a call', () => {
@@ -71,13 +98,6 @@ describe('poker action rules', () => {
     expect(prompt).toContain('确定')
     expect(prompt).toContain('取消')
     expect(topUpWaitPrompt({ ...table, players: table.players.slice(0, 1) })).toBeNull()
-  })
-
-  it('builds legal half-pot and pot-size raises', () => {
-    const raiseTable = { ...table, pot: 100, bigBlind: 20 }
-    expect(quickRaiseTo(raiseTable, player, 0.5)).toBe(100)
-    expect(quickRaiseTo(raiseTable, player, 1)).toBe(160)
-    expect(quickRaiseTo(raiseTable, { ...player, chips: 35 }, 1)).toBeNull()
   })
 
   it('auto-starts only a funded player in a completed private hand', () => {

@@ -4,7 +4,7 @@ import PlayingCard from './PlayingCard.vue'
 import { createPokerAudio, readAudioPreferences, saveAudioPreferences, VOICE_EMOTES } from '../services/audio'
 import { canTopUpAmount, canRebuyAmount, needsRebuy, suggestedTopUp, suggestedRebuy, topUpToMax } from '../services/chips'
 import { callAmount as getCallAmount, canAllIn, canAutoStartNextHand, canStart as getCanStart,
-  minimumRaiseTo, playersNeedingTopUp, quickRaiseTo, shouldAutoOpenTopUp, showdownHoldRemaining,
+  maxRaiseTo, minimumRaiseTo, playersNeedingTopUp, quickRaiseTo, shouldAutoOpenTopUp, showdownHoldRemaining,
   squidPenaltyPrompt, squidPenaltyPending, topUpWaitPrompt, validRaise } from '../services/rules'
 import { boardMotion, collectBetFlights, turnClock, winningCardState } from '../services/tableEffects'
 import { remainingUntil } from '../services/clock'
@@ -68,6 +68,13 @@ const topUpWaiting = computed(() => playersNeedingTopUp(props.table)
 const minRaiseTo = computed(() => minimumRaiseTo(props.table))
 const canRaise = computed(() => validRaise(props.table, me.value, Number(raiseTo.value)))
 const allInAllowed = computed(() => canAllIn(props.table, me.value))
+// 自定义加注填到「全部筹码」时，这一下其实是全押：按钮文案要跟着变，
+// 否则玩家点了才发现跟「全押」按钮是一回事。
+const raiseToIsAllIn = computed(() => {
+  const amount = Number(raiseTo.value)
+  const max = maxRaiseTo(props.table, me.value)
+  return max > 0 && amount - (me.value?.streetBet || 0) === (me.value?.chips || 0)
+})
 const seats = computed(() => seatsFromViewer(props.table.players, props.table.maxPlayers, props.playerId))
 const betweenHands = computed(() => ['WAITING', 'SHOWDOWN'].includes(props.table.phase))
 // 牌局进行中入座的人：本手旁观，下一局才发牌
@@ -219,8 +226,15 @@ const quickRaises = computed(() => {
     options.unshift({ label: '建议', amount: props.advice.raiseTo })
   }
   const seen = new Set()
+  // 快捷加注会被筹码上限截断（之前上限是「全部筹码 − 1」，必然剩 1 枚）。
+  // 现在上限是「全部筹码」，一旦被截到那一档，这一下就是全押，标签得说清楚，
+  // 不能还写着「½ 池」让人以为只加了一半。
+  const allInTarget = maxRaiseTo(props.table, me.value)
   return options.filter(option => option.amount && validRaise(props.table, me.value, option.amount)
     && !seen.has(option.amount) && seen.add(option.amount))
+    .map(option => option.amount >= allInTarget && allInTarget > 0
+      ? { ...option, label: '全押', allIn: true }
+      : option)
 })
 
 watch(minRaiseTo, value => { raiseTo.value = value }, { immediate: true })
@@ -819,8 +833,8 @@ onBeforeUnmount(() => {
         <button class="custom-raise-toggle action-raise" type="button" :class="{ active: customRaiseExpanded }" @click="customRaiseExpanded = !customRaiseExpanded">{{ customRaiseExpanded ? '收起自定义' : '自定义加注' }}</button>
         <button v-if="callAmount < me.chips" class="all-in-button" :class="{ recommended: advice?.recommendedAction === 'ALL_IN' }" :disabled="busy || !connected || !allInAllowed" @click="act('ALL_IN')">全押 {{ me.chips }}</button>
         <template v-if="customRaiseExpanded">
-          <label class="raise-input">加注至 <input v-model.number="raiseTo" type="number" :min="minRaiseTo" :max="me.chips + me.streetBet - 1" :step="table.bigBlind" /></label>
-          <button class="gold custom-raise-confirm" :class="{ recommended: advice?.recommendedAction === 'RAISE' }" :disabled="busy || !connected || !canRaise" @click="act('RAISE')">确认加注</button>
+          <label class="raise-input">加注至 <input v-model.number="raiseTo" type="number" :min="minRaiseTo" :max="me.chips + me.streetBet" :step="table.bigBlind" /></label>
+          <button class="gold custom-raise-confirm" :class="{ recommended: advice?.recommendedAction === 'RAISE' }" :disabled="busy || !connected || !canRaise" @click="act('RAISE')">{{ raiseToIsAllIn ? '确认全押' : '确认加注' }}</button>
         </template>
       </div>
       <div v-else-if="startButtonVisible" class="next-hand-controls">

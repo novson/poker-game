@@ -116,14 +116,20 @@ public final class PokerAiStrategy {
     }
 
     private Integer raiseTarget(Context context, boolean premium) {
-        int maxTarget = context.streetBet() + context.stack() - 1;
+        // 加注上限就是「筹码全押」那一档。之前写死成 −1（为了绕开后端「达到全部筹码请用全押」），
+        // 结果 AI 在筹码吃紧时会加注到只剩 1 枚，看着像出 bug。
+        // 现在后端允许加注到填满（按全押语义处理），这里同步放开。
+        int allInTarget = context.streetBet() + context.stack();
+        int minimumTarget = context.currentBet() + context.minRaise();
+        // 连全押都够不到最小加注 → 这一轮根本没法加注
+        if (allInTarget < minimumTarget) return null;
         int potRaise = premium ? context.pot() * 3 / 4 : context.pot() / 2;
         int raiseSize = Math.max(context.minRaise(), Math.max(context.bigBlind(), potRaise));
         int rounded = roundUp(raiseSize, context.bigBlind());
         int target = context.currentBet() + rounded;
-        int minimumTarget = context.currentBet() + context.minRaise();
-        if (minimumTarget > maxTarget) return null;
-        return Math.min(Math.max(target, minimumTarget), maxTarget);
+        // 想加的数额超过筹码 → 直接吸附到全押那一档，不要再留 1 枚
+        if (target >= allInTarget) return allInTarget;
+        return Math.max(target, minimumTarget);
     }
 
     private int roundUp(int amount, int unit) {

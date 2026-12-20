@@ -604,9 +604,19 @@ public final class PokerTable {
         if (raiseTo == null) throw new IllegalArgumentException("加注需要提供 raiseTo");
         int raiseSize = raiseTo - currentBet;
         int payment = raiseTo - player.streetBet();
-        if (raiseSize < minRaise) throw new IllegalArgumentException("最小加注至 " + (currentBet + minRaise));
         if (payment <= 0) throw new IllegalArgumentException("加注金额无效");
-        if (payment >= player.chips()) throw new IllegalArgumentException("达到全部筹码时请使用全押");
+        // 填得比手里的筹码还多：直接拒绝，别悄悄按全押处理。
+        if (payment > player.chips())
+            throw new IllegalArgumentException("加注金额超过你的筹码，最多加注至 " + (player.streetBet() + player.chips()));
+        // 加注到全部筹码 = 全押：玩家在输入框里填满时不该被拒，
+        // 否则会出现「提示要花 9、实际只放 9 却还剩 1 枚」的糊涂账。
+        // 这里直接转全押语义：扣光筹码、转 ALL_IN、按标准规则决定要不要重开加注权。
+        // 幅度不够最小加注也算合法（短全押），跟点「全押」按钮完全一致。
+        if (payment == player.chips()) {
+            handleAllIn(player);
+            return;
+        }
+        if (raiseSize < minRaise) throw new IllegalArgumentException("最小加注至 " + (currentBet + minRaise));
         pot += player.pay(payment);
         reopenBettingAfterFullRaise(player, raiseTo, raiseSize);
         completeAction(player);

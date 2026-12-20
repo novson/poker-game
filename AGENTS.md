@@ -95,6 +95,18 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - **房间内换座**：入座仍是自动落第一个空位（`firstFreeSeat()`），玩家进桌后在两局之间（`WAITING/SHOWDOWN`）点击空座位换过去。`PokerTable.changeSeat()` 校验范围（`[0, maxPlayers)`，否则“座位号无效”）与占用（“座位已被占用”），换座后按 `seat` 重排 `players`。前端空座位渲染为 `.empty-seat` 按钮，牌局进行中禁用。
 - 动作合法性入口：`PokerTable.act()` 一处统一校验，包括 `acted`/`streetBet`/`raiseAllowed`。
 - 新增动作类型（ActionType 枚举）必须同步更新：前端 `rules.js` 中 `validRaise/canAllIn/quickRaiseTo`、UI `PokerRoom.vue` 行动条、`PokerAiStrategy.decide`、`PokerAdvisor.advise`。
+- **加注上限 = 全部筹码（2026-12-20 改）**：加注可以填满到「本轮已投 + 手里剩余」，
+  服务端按**全押语义**处理（扣光 → `ALL_IN`；幅度 ≥ `minRaise` 才重开加注权，短全押不重开）。
+  以前上限被写死成「全部筹码 − 1」，玩家在输入框里最多只能填到剩 1 枚，
+  于是出现「提示要花 9、实际只放 9 却还剩 1 枚」的糊涂账。
+  - 后端 `PokerTable.handleRaise`：`payment > chips` 抛「加注金额超过你的筹码，最多加注至 N」；
+    `payment == chips` 直接转 `handleAllIn`（**不**再要求 `raiseSize ≥ minRaise`，短全押合法）。
+  - 前端 `rules.js`：`validRaise` 允许 `payment == chips`（要求 `raiseTo ≥ currentBet`）；
+    `quickRaiseTo` 上限改成 `maxRaiseTo(table, player)`（新增导出）；
+    `PokerRoom.vue` 输入框 `:max` = `me.chips + me.streetBet`（没有 −1）。
+  - AI/Advisor：`raiseTarget` 上限同样是 `streetBet + stack`（不是 −1），且**目标超过筹码时吸附到全押那一档**
+    （不是停在「剩 1 枚」）；连全押都够不到最小加注时才返回 null。
+  - 文案：自定义加注填满时确认按钮显示「确认全押」；快捷加注被截断到全押档时标签改成「全押」。
 
 ### 3.3 金额模型（三层：钱包 ⊃ 比赛筹码 ⊃ 桌上）
 - **金币三层**（2026-11-29 起）：账号金币（钱包）⊃ 本场比赛筹码 ⊃ 桌上筹码。`PlayerState` 对应四组数：

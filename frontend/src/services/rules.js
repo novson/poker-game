@@ -34,11 +34,25 @@ export function minimumRaiseTo(table) {
   return table.currentBet + table.minRaise
 }
 
+/**
+ * 加注到「全部筹码」时的目标额（= 本轮已投 + 手里剩余）。
+ * 填到这个数就是全押，服务端按全押语义处理。
+ */
+export function maxRaiseTo(table, player) {
+  return (player?.streetBet || 0) + (player?.chips || 0)
+}
+
 export function validRaise(table, player, raiseTo) {
-  return Number.isFinite(raiseTo)
-    && player?.canRaise !== false
-    && raiseTo >= minimumRaiseTo(table)
-    && raiseTo - player.streetBet < player.chips
+  if (!Number.isFinite(raiseTo) || player?.canRaise === false) return false
+  const chips = player?.chips || 0
+  const streetBet = player?.streetBet || 0
+  const payment = raiseTo - streetBet
+  if (payment <= 0 || payment > chips) return false
+  // 填满全部筹码 = 全押：即使不够最小加注幅度也合法（短全押），
+  // 跟点「全押」按钮完全一致，服务端也按同一套规则处理。
+  // 这里放开是为了消掉「提示要花 9、实际只放 9 却还剩 1 枚」的糊涂账。
+  if (payment === chips) return raiseTo >= table.currentBet
+  return raiseTo >= minimumRaiseTo(table)
 }
 
 export function canAllIn(table, player) {
@@ -48,7 +62,10 @@ export function canAllIn(table, player) {
 
 export function quickRaiseTo(table, player, fraction) {
   const minimum = minimumRaiseTo(table)
-  const maximum = (player?.streetBet || 0) + (player?.chips || 0) - 1
+  // 上限就是「筹码全押」的那一档。之前写死成 −1，是为了绕开后端「达到全部筹码请用全押」
+  // 的限制，结果快捷加注在临界区必然剩 1 枚筹码，玩家看着很莫名其妙。
+  // 现在后端允许加注到填满（按全押语义处理），这里同步放开。
+  const maximum = maxRaiseTo(table, player)
   if (player?.canRaise === false || maximum < minimum) return null
   const outstanding = callAmount(table, player)
   const potAfterCall = (table.pot || 0) + outstanding
