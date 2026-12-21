@@ -60,7 +60,7 @@ const notice = ref('')
 let leavingTableId = ''
 const error = ref('')
 const connected = ref(false)
-const emoteEvent = ref(null)
+const room = ref(null)
 const savedSession = ref(readPokerSession())
 const adminOpen = ref(false)
 const adminToken = ref(sessionStorage.getItem('poker.adminToken') || '')
@@ -539,7 +539,7 @@ function connect() {
       tableSynced.value = false
     }
   }, event => {
-    if (current()) emoteEvent.value = { ...event, receivedAt: Date.now() }
+    if (current()) room.value?.receiveEmote(event)
   }, () => {
     if (current()) finishLeaving(leavingTableId === id || table.value.players.find(player => player.id === viewer)?.leaving
       ? '已结算离桌，筹码与战绩已保存' : '牌桌已关闭，请选择其他牌桌')
@@ -623,9 +623,9 @@ async function settleLeave() {
   }
 }
 
-async function sendEmote(emoteId) {
+async function sendEmote(emoteId, targetPlayerId) {
   try {
-    await api.emote(table.value.id, playerId.value, reconnectToken.value, emoteId)
+    await api.emote(table.value.id, playerId.value, reconnectToken.value, emoteId, targetPlayerId)
   } catch (e) {
     error.value = e.message
   }
@@ -799,8 +799,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PokerRoom v-if="table" :table="table" :player-id="playerId" :advice="advice"
-    :busy="busy" :connected="connected && tableSynced" :refreshing="refreshing" :emote-event="emoteEvent"
+  <PokerRoom ref="room" v-if="table" :table="table" :player-id="playerId" :advice="advice"
+    :busy="busy" :connected="connected && tableSynced" :refreshing="refreshing"
     @action="action" @chips="adjustChips" @rebuy="rebuy" @start="start" @emote="sendEmote" @leave="leave" @choose-ai="chooseAiTable" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
   <main v-else class="lobby-shell">
     <nav class="brand">

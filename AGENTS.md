@@ -175,7 +175,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - 客户端订阅 `/topic/tables/{tableId}`。
 - 服务端只会发两类消息：
   1. `TableEvent{tableId, version, type="TABLE_UPDATED"}` → 客户端拉全量
-  2. `TableEvent{..., type="EMOTE", playerId, nickname, emoteId, text}` → 客户端弹表情气泡 + 朗读
+  2. `TableEvent{..., type="EMOTE", playerId, nickname, emoteId, text, targetPlayerId}` → 客户端按座位展示气泡、朗读或播放道具动画
 - 表情冷却 1.2s/玩家（`EMOTE_COOLDOWN_NANOS`）。
 - 牌桌被管理员删除时广播 `version = -1`，前端应停止轮询并退出房间。
 
@@ -283,7 +283,7 @@ B=http://localhost:8080          # 以下所有示例的基点
 | POST | `/api/tables/{id}/chips/top-up` | `playerId+token+amount` | 桌上补码（比赛备用 → 桌上），只能两局之间 |
 | POST | `/api/tables/{id}/chips/rebuy` | `playerId+token+amount` | 追加带入（钱包 → 比赛备用），累计带入同步加，只能两局之间 |
 | POST | `/api/tables/{id}/chips/cash-out` | `playerId+token` | 回收（桌上 → 备用） |
-| POST | `/api/tables/{id}/emotes` | `playerId+token` | 发送语音表情 |
+| POST | `/api/tables/{id}/emotes` | `playerId+token` | 发送快捷语音、表情或定向道具 |
 | POST | `/api/tables/{id}/show-cards` | `playerId+token` | 获胜者主动亮出底牌（**仅本手赢家**，弃牌获胜时牌局会保留 5 秒） |
 | POST | `/api/tables/{id}/settlement` | `playerId+token` | 本局试算开关（**仅创建人**），打开后所有人可见 |
 | POST | `/api/accounts` | 公开 | 创建账号（首登拿到明文登录码） |
@@ -558,7 +558,7 @@ curl -X POST $B/api/tables/$TABLE_ID/emotes \
 }
 ```
 
-> `emoteId` ∈ `{nice-hand, good-luck, thinking, call-you, wow, cheers}`；同一玩家 1.2s 内重复发送 → 400 `语音表情发送太快`。
+> `emoteId` 由 TableService.EMOTES 校验（16 条语音、10 个 face-* 表情、10 个 gift-* 道具）。仅道具需传 `targetPlayerId`，目标必须是同桌其他玩家。同一玩家 1.2s 内重复发送返回 400。
 
 ### 4.4 管理员接口
 

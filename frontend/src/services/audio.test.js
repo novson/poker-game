@@ -37,7 +37,7 @@ describe('poker audio preferences', () => {
   })
 
   it('exposes only known preset emotes', () => {
-    expect(VOICE_EMOTES).toHaveLength(6)
+    expect(VOICE_EMOTES).toHaveLength(16)
     expect(emoteById('wow')).toMatchObject({ label: '好牌' })
     expect(emoteById('custom-message')).toBeNull()
   })

@@ -122,7 +122,7 @@ public class TableController {
     @PostMapping("/{tableId}/emotes")
     public TableViews.TableEvent emote(@PathVariable UUID tableId,
                                        @Valid @RequestBody Requests.EmoteCommand request) {
-        return service.emote(tableId, request.playerId(), request.reconnectToken(), request.emoteId());
+        return service.emote(tableId, request.playerId(), request.reconnectToken(), request.emoteId(), request.targetPlayerId());
     }
 }
 

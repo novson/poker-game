@@ -85,6 +85,7 @@ public final class PokerTable {
     private final Map<UUID, String> handResults = new HashMap<>();
     // 本手是不是「比牌摊牌」：只有比过牌才自动亮牌，无人争抢获胜不该替赢家亮牌
     private boolean comparedShowdown;
+    private UUID voluntaryAiReveal;
     private long showdownHoldUntil;
     private final Map<UUID, Integer> handStartingBuyIns = new HashMap<>();
     private final Map<UUID, Integer> handStartingTotals = new HashMap<>();
@@ -601,6 +602,7 @@ public final class PokerTable {
         minRaise = bigBlind;
         showdownWinnerIds.clear();
         revealedPlayerIds.clear();
+        voluntaryAiReveal = null;
         showdownBestCards.clear();
         handResults.clear();
         comparedShowdown = false;
@@ -632,6 +634,13 @@ public final class PokerTable {
         else setCurrentTurnSeat(nextActionSeat(bigBlindSeat));
     }
 
+    public synchronized void actAi(UUID playerId, ActionType type, Integer raiseTo, boolean showIfUncalled) {
+        if (!privateTable || !requirePlayer(playerId).ai()) throw new IllegalArgumentException("需要私人桌 AI 座位");
+        act(playerId, type, raiseTo);
+        if (showIfUncalled && type == ActionType.RAISE && phase != GamePhase.SHOWDOWN)
+            voluntaryAiReveal = playerId;
+    }
+
     public synchronized void act(UUID playerId, ActionType type, Integer raiseTo) {
         act(playerId, type, raiseTo, false);
     }
@@ -660,6 +669,7 @@ public final class PokerTable {
             case ALL_IN -> handleAllIn(player);
         }
 
+        if (type != ActionType.FOLD) voluntaryAiReveal = null;
         recordEvent((timedOut ? "超时自动 · " : "") + message);
         // Keep the action visible even if advancing the street replaces the table message.
         lastAiAction = null;
@@ -865,6 +875,10 @@ public final class PokerTable {
         // 别人都弃了就替赢家亮牌是不礼貌的：只记获胜，底牌留给 TA 自己决定要不要亮
         comparedShowdown = false;
         message = winner.nickname() + " 赢得 " + pot + "（其他玩家弃牌）";
+        if (winner.ai() && winner.id().equals(voluntaryAiReveal)) {
+            revealedPlayerIds.add(winner.id());
+            message += " · 主动亮牌";
+        }
         // 唯一赢下主池（这里就是全部底池）的玩家拿一个鱿鱼标记
         grantSquidMarker(winner);
         finishHand();

@@ -71,8 +71,8 @@ export const api = {
   cashOut: (tableId, playerId, reconnectToken, amount) => request(`/api/tables/${tableId}/chips/cash-out`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, amount })
   }),
-  emote: (tableId, playerId, reconnectToken, emoteId) => request(`/api/tables/${tableId}/emotes`, {
-    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, emoteId })
+  emote: (tableId, playerId, reconnectToken, emoteId, targetPlayerId) => request(`/api/tables/${tableId}/emotes`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, emoteId, targetPlayerId })
   }),
   // 无人争抢获胜时底牌默认不公开，获胜者可以自己决定亮出来
   showCards: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}/show-cards`, {

@@ -33,13 +33,43 @@ import java.util.function.Function;
 public class TableService {
     private static final Logger log = LoggerFactory.getLogger(TableService.class);
     private static final List<String> AI_NAMES = List.of("AI·小河", "AI·阿福", "AI·梅花", "AI·红桃", "AI·黑桃");
-    private static final Map<String, String> EMOTES = Map.of(
-            "nice-hand", "打得不错",
-            "good-luck", "祝你好运",
-            "thinking", "让我想想",
-            "call-you", "跟你到底",
-            "wow", "好牌",
-            "cheers", "干得漂亮"
+    private static final Map<String, String> EMOTES = Map.ofEntries(
+            Map.entry("nice-hand", "打得不错"),
+            Map.entry("good-luck", "祝你好运"),
+            Map.entry("thinking", "让我想想"),
+            Map.entry("call-you", "跟你到底"),
+            Map.entry("wow", "好牌"),
+            Map.entry("cheers", "干得漂亮"),
+            Map.entry("steal", "你小子又偷鸡！"),
+            Map.entry("doubt", "我不信你有！"),
+            Map.entry("dare", "有本事你就跟！"),
+            Map.entry("respect", "这把算你狠！"),
+            Map.entry("river", "河牌救我！"),
+            Map.entry("script", "导演，这剧本不对！"),
+            Map.entry("thanks", "感谢老板送的筹码！"),
+            Map.entry("hurry", "别想了，赶紧出牌！"),
+            Map.entry("watch", "我就看看，不说话。"),
+            Map.entry("stay", "今天谁也别想走！"),
+            Map.entry("face-laugh", "笑到捶桌"),
+            Map.entry("face-cry", "输到流泪"),
+            Map.entry("face-cool", "墨镜一戴"),
+            Map.entry("face-shock", "震惊"),
+            Map.entry("face-angry", "气冒烟"),
+            Map.entry("face-cold", "瑟瑟发抖"),
+            Map.entry("face-clown", "小丑竟是我"),
+            Map.entry("face-pray", "求神牌"),
+            Map.entry("face-melon", "吃瓜"),
+            Map.entry("face-salute", "甘拜下风"),
+            Map.entry("gift-tomato", "番茄"),
+            Map.entry("gift-egg", "鸡蛋"),
+            Map.entry("gift-slipper", "拖鞋"),
+            Map.entry("gift-bomb", "炸弹"),
+            Map.entry("gift-rose", "鲜花"),
+            Map.entry("gift-beer", "碰杯"),
+            Map.entry("gift-coffee", "咖啡"),
+            Map.entry("gift-fish", "咸鱼"),
+            Map.entry("gift-crown", "皇冠"),
+            Map.entry("gift-cash", "撒钞票")
     );
     private static final long EMOTE_COOLDOWN_NANOS = 1_200_000_000L;
 
@@ -348,10 +378,23 @@ public class TableService {
     }
 
     public TableViews.TableEvent emote(UUID tableId, UUID playerId, UUID reconnectToken, String emoteId) {
+        return emote(tableId, playerId, reconnectToken, emoteId, null);
+    }
+
+    public TableViews.TableEvent emote(UUID tableId, UUID playerId, UUID reconnectToken,
+                                       String emoteId, UUID targetPlayerId) {
         return withTable(tableId, table -> {
             PlayerState player = table.authenticate(playerId, reconnectToken);
             String text = EMOTES.get(emoteId);
             if (text == null) throw new IllegalArgumentException("不支持的语音表情");
+
+            if (emoteId.startsWith("gift-")) {
+                if (targetPlayerId == null || playerId.equals(targetPlayerId)
+                        || table.players().stream().noneMatch(p -> p.id().equals(targetPlayerId)))
+                    throw new IllegalArgumentException("请选择同桌的其他玩家");
+            } else if (targetPlayerId != null) {
+                throw new IllegalArgumentException("只有道具可以指定玩家");
+            }
 
             long now = System.nanoTime();
             Long previous = lastEmotes.put(playerId, now);
@@ -362,7 +405,7 @@ public class TableService {
 
             long version = table.version();
             TableViews.TableEvent event = new TableViews.TableEvent(
-                    tableId, version, "EMOTE", player.id(), player.nickname(), emoteId, text);
+                    tableId, version, "EMOTE", player.id(), player.nickname(), emoteId, text, targetPlayerId);
             messaging.convertAndSend("/topic/tables/" + tableId, event);
             return event;
         });
@@ -459,7 +502,7 @@ public class TableService {
             var actor = table.currentPlayer();
             if (tables.get(table.id()) != table || table.version() != turn.version()
                     || actor == null || !actor.ai() || !actor.id().equals(turn.playerId())) return null;
-            table.act(actor.id(), decision.action(), decision.raiseTo());
+            table.actAi(actor.id(), decision.action(), decision.raiseTo(), decision.showIfUncalled());
             finishUpdate(table);
             return null;
         });

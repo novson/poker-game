@@ -175,9 +175,9 @@ public final class TableViews {
                                  int foldPercent, int checkCallPercent, int raisePercent,
                                  String passiveLabel, String summary, String note) {}
     public record TableEvent(UUID tableId, long version, String type, UUID playerId,
-                             String nickname, String emoteId, String text) {
+                             String nickname, String emoteId, String text, UUID targetPlayerId) {
         public TableEvent(UUID tableId, long version) {
-            this(tableId, version, "TABLE_UPDATED", null, null, null, null);
+            this(tableId, version, "TABLE_UPDATED", null, null, null, null, null);
         }
     }
     public record ErrorView(String message, Instant timestamp, String code) {

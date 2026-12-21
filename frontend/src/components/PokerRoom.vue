@@ -1,8 +1,12 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { levels, styles } from '../services/aiProfile'
+import TableArt from './TableArt.vue'
+import TableSocial from './TableSocial.vue'
+import { persona } from '../services/social'
+import './social.css'
 import PlayingCard from './PlayingCard.vue'
-import { createPokerAudio, readAudioPreferences, saveAudioPreferences, VOICE_EMOTES } from '../services/audio'
+import { createPokerAudio, readAudioPreferences, saveAudioPreferences } from '../services/audio'
 import { canTopUpAmount, canRebuyAmount, needsRebuy, suggestedTopUp, suggestedRebuy, topUpToMax } from '../services/chips'
 import { callAmount as getCallAmount, canAllIn, canAutoStartNextHand, canStart as getCanStart,
   maxRaiseTo, minimumRaiseTo, playersNeedingTopUp, quickRaiseTo, shouldAutoOpenTopUp, showdownHoldRemaining,
@@ -18,8 +22,7 @@ const props = defineProps({
   advice: Object,
   busy: Boolean,
   connected: Boolean,
-  refreshing: Boolean,
-  emoteEvent: Object
+  refreshing: Boolean
 })
 const emit = defineEmits(['action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
 const leavePanelOpen = ref(false)
@@ -40,19 +43,36 @@ const strategyExpanded = ref(false)
 const customRaiseExpanded = ref(false)
 const chipManagerOpen = ref(false)
 const soundPanelOpen = ref(false)
-const voiceTrayOpen = ref(false)
+const social = ref(null)
+const muted = ref(localStorage.getItem('poker.social.muted') === 'true')
+const reactions = ref(new Map())
+watch(() => props.connected, online => { if (!online) reactions.value.clear() })
+function onReaction(id, reaction, key) {
+  if (reaction) reactions.value.set(id, reaction)
+  else if (reactions.value.get(id)?.key === key) reactions.value.delete(id)
+}
+function dismissTray(event) {
+  if (!event.target.closest('.social-dock, .seat-avatar')) social.value?.close()
+}
+function speak(text) {
+  if (voiceEnabled.value && audioVolume.value > 0) pokerAudio.speak(text, audioVolume.value)
+}
+watch(muted, value => {
+  localStorage.setItem('poker.social.muted', String(value))
+  reactions.value.clear()
+  if (value) window.speechSynthesis?.cancel()
+})
+defineExpose({ receiveEmote: event => social.value?.receive(event) })
 const musicEnabled = ref(savedAudio.musicEnabled)
 const voiceEnabled = ref(savedAudio.voiceEnabled)
 const effectsEnabled = ref(savedAudio.effectsEnabled)
 const audioVolume = ref(savedAudio.volume)
 const musicStatus = ref(savedAudio.musicEnabled ? '点击页面后开始播放' : '')
-const activeEmote = ref(null)
 // actionNow 每 200ms 刷新一次，亮牌窗口一过这里就会自己重新算出来
 // 这里存的是**本机时刻**；服务端时间戳的换算统一交给 services/clock.js
 const actionNow = ref(Date.now())
 const chipFlights = ref([])
 let autoTimer
-let emoteTimer
 let clockTimer
 let flightSequence = 0
 let previousHandNumber = props.table.handNumber
@@ -345,7 +365,7 @@ watch(myTurn, value => {
   if (!value) customRaiseExpanded.value = false
   if (value) {
     soundPanelOpen.value = false
-    voiceTrayOpen.value = false
+    social.value?.close()
   }
 })
 watch(() => actionClock.value.seconds, (seconds, previous) => {
@@ -360,14 +380,6 @@ watch([betweenHands, () => me.value?.chips], ([between, chips]) => {
   else if (shouldAutoOpenTopUp(props.table, me.value)) chipManagerOpen.value = true
 })
 watch(settlement, value => { if (value) settlementDismissed.value = false })
-watch(() => props.emoteEvent, event => {
-  if (!event || event.type !== 'EMOTE') return
-  activeEmote.value = event
-  if (voiceEnabled.value) pokerAudio.speak(event.text, audioVolume.value)
-  if (emoteTimer) window.clearTimeout(emoteTimer)
-  emoteTimer = window.setTimeout(() => { activeEmote.value = null }, 3200)
-})
-
 const reviewDialog = ref(null)
 watch([myTurn, () => props.table.lastHand?.handNumber], () => {
   if (reviewDialog.value?.open) reviewDialog.value.close()
@@ -431,7 +443,7 @@ function saveSoundSettings() {
 
 function toggleSoundPanel() {
   soundPanelOpen.value = !soundPanelOpen.value
-  if (soundPanelOpen.value) voiceTrayOpen.value = false
+  if (soundPanelOpen.value) social.value?.close()
 }
 
 function unlockAudio() {
@@ -468,16 +480,6 @@ function toggleVoice() {
 function toggleEffects() {
   saveSoundSettings()
   if (effectsEnabled.value) pokerAudio.tick(4, audioVolume.value)
-}
-
-function sendVoiceEmote(emoteId) {
-  voiceTrayOpen.value = false
-  emit('emote', emoteId)
-}
-
-function toggleVoiceTray() {
-  voiceTrayOpen.value = !voiceTrayOpen.value
-  if (voiceTrayOpen.value) soundPanelOpen.value = false
 }
 
 function transfer(type, amount = transferAmount.value) {
@@ -534,7 +536,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearAutoTimer()
   stageObserver?.disconnect()
-  if (emoteTimer) window.clearTimeout(emoteTimer)
   if (clockTimer) window.clearInterval(clockTimer)
   flightTimers.forEach(timer => window.clearTimeout(timer))
   flightTimers.clear()
@@ -568,7 +569,7 @@ onBeforeUnmount(() => {
     'chip-manager-open': betweenHands && chipManagerOpen,
     'strategy-open': !betweenHands && strategyExpanded,
     'custom-raise-open': myTurn && customRaiseExpanded
-  }" @pointerdown="unlockAudio" @keydown.esc="leavePanelOpen = false">
+  }" @pointerdown="unlockAudio(); dismissTray($event)" @keydown.esc="leavePanelOpen = false">
     <dialog ref="allInDialog" class="poker-dialog" aria-labelledby="all-in-title">
       <h2 id="all-in-title">{{ callAmount >= me?.chips ? '确认全押跟注？' : '确认全押？' }}</h2>
       <p>再投入 <strong>{{ me?.chips }}</strong>，本轮累计 {{ maxRaiseTo(table, me) }}。桌上剩余 0。</p>
@@ -677,6 +678,10 @@ onBeforeUnmount(() => {
         <input v-model="voiceEnabled" type="checkbox" @change="toggleVoice" />
       </label>
       <label class="sound-toggle">
+        <span><strong>屏蔽互动</strong><small>隐藏表情、道具和 AI 回应，关闭互动语音</small></span>
+        <input v-model="muted" type="checkbox" />
+      </label>
+      <label class="sound-toggle">
         <span><strong>行动提示</strong><small>最后 5 秒滴答音与轻震动</small></span>
         <input v-model="effectsEnabled" type="checkbox" @change="toggleEffects" />
       </label>
@@ -780,12 +785,6 @@ onBeforeUnmount(() => {
            folded: seat.player?.status === 'FOLDED'
         }]">
           <template v-if="seat.player">
-            <Transition name="voice-pop">
-              <div v-if="activeEmote?.playerId === seat.player.id" class="voice-bubble">
-                <span>{{ VOICE_EMOTES.find(item => item.id === activeEmote.emoteId)?.icon || '💬' }}</span>
-                {{ activeEmote.text }}
-              </div>
-            </Transition>
             <div class="hole-cards">
               <PlayingCard v-for="(card, index) in seat.player.cards"
                 :key="`${table.handNumber}-${seat.player.id}-${card}-${index}`"
@@ -797,6 +796,16 @@ onBeforeUnmount(() => {
                 small />
             </div>
             <div class="player-chip" :title="seat.player.status">
+              <button class="seat-avatar" type="button" :data-avatar="seat.player.id"
+                :disabled="muted" :aria-label="seat.player.id === playerId ? '发送表情' : '给' + seat.player.nickname + '送道具'"
+                @click="social?.open(seat.player.id === playerId ? null : seat.player.id)">
+                <TableArt v-if="seat.player.ai" :kind="persona(seat.player).kind" />
+                <span v-else>{{ Array.from(seat.player.nickname)[0] }}</span>
+                <span v-if="reactions.get(seat.player.id)?.kind" :key="reactions.get(seat.player.id).key"
+                    class="seat-reaction" :class="reactions.get(seat.player.id).kind">
+                    <TableArt :kind="reactions.get(seat.player.id).kind" animated />
+                </span>
+              </button>
               <div v-if="seat.player.currentTurn && !seat.player.ai" class="action-clock"
                 :class="{ urgent: actionClock.urgent, expired: actionClock.seconds === 0 }"
                 role="timer"
@@ -827,6 +836,8 @@ onBeforeUnmount(() => {
               <span v-if="seat.player.status === 'FOLDED'" class="player-state">已弃牌</span>
               <small class="player-stack" :title="`比赛备用 ${seat.player.reserveChips} · 累计带入 ${seat.player.buyIn}`"><span aria-hidden="true">◉</span>{{ seat.player.chips }}</small>
             </div>
+            <span v-if="reactions.get(seat.player.id)?.text" class="seat-speech"
+              :key="reactions.get(seat.player.id).key" role="status">{{ reactions.get(seat.player.id).text }}</span>
             <span v-if="seat.player.streetBet" class="bet-chip">{{ seat.player.streetBet }}</span>
           </template>
           <button v-else class="empty-seat" type="button"
@@ -929,16 +940,9 @@ onBeforeUnmount(() => {
         <small>其他人都弃牌了，只有你点头后底牌才会公开</small>
       </div>
     </section>
-    <aside class="voice-emote-dock" :class="{ expanded: voiceTrayOpen }">
-      <Transition name="voice-tray">
-        <div v-if="voiceTrayOpen" class="voice-emote-list">
-          <button v-for="item in VOICE_EMOTES" :key="item.id" type="button"
-            @click="sendVoiceEmote(item.id)"><span>{{ item.icon }}</span>{{ item.label }}</button>
-        </div>
-      </Transition>
-      <button class="voice-emote-trigger" type="button" :aria-expanded="voiceTrayOpen"
-        @click="toggleVoiceTray"><span>◉</span>{{ voiceTrayOpen ? '收起' : '牌桌互动' }}</button>
-    </aside>
+    <TableSocial ref="social" :table="table" :player-id="playerId" :stage="tableStage" :connected="connected"
+      :muted="muted" @react="onReaction" @speak="speak" @opened="soundPanelOpen = false; strategyExpanded = false"
+      @send="(id, target) => emit('emote', id, target)" />
     <p class="mvp-note">规则：2–6 人、盲注 {{ table.smallBlind }}/{{ table.bigBlind }}、带入 {{ table.minBuyIn }}–{{ table.maxBuyIn }}；支持补码、回收、全押、边池与断线身份恢复。</p>
 
     <section v-if="table.privateTable && !betweenHands" class="strategy-panel" :class="{ expanded: strategyExpanded }">

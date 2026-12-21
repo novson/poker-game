@@ -10,6 +10,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PokerTableTest {
     @Test
+    void onlyRevealsAnOptedInBotAfterItsUncalledRaiseWins() {
+        for (boolean optIn : new boolean[]{true, false}) {
+            var table = new PokerTable(UUID.randomUUID(), "AI", 2, 2000, 10, 20, true);
+            var human = table.join("Alice");
+            var ai = table.joinAi("AI·小河");
+            table.start(human.id());
+            table.act(human.id(), ActionType.CALL, null);
+            table.actAi(ai.id(), ActionType.RAISE, 60, optIn);
+            assertThat(table.revealed(ai.id())).isFalse();
+            table.act(human.id(), ActionType.FOLD, null);
+            assertThat(table.revealed(ai.id())).isEqualTo(optIn);
+            assertThat(table.revealed(human.id())).isFalse();
+        }
+    }
+
+    @Test
     void derivesCurrentHandOnlyForTheViewerAfterTheFlop() {
         PokerTable table = new PokerTable(UUID.randomUUID(), "测试桌", 6, 2000, 10, 20);
         var alice = table.join("Alice");

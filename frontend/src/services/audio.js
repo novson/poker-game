@@ -4,7 +4,17 @@ export const VOICE_EMOTES = Object.freeze([
   { id: 'thinking', icon: '🤔', label: '让我想想' },
   { id: 'call-you', icon: '🔥', label: '跟你到底' },
   { id: 'wow', icon: '🃏', label: '好牌' },
-  { id: 'cheers', icon: '🎉', label: '干得漂亮' }
+  { id: 'cheers', icon: '🎉', label: '干得漂亮' },
+  { id: 'steal', icon: '🐔', label: '你小子又偷鸡！' },
+  { id: 'doubt', icon: '🧐', label: '我不信你有！' },
+  { id: 'dare', icon: '😏', label: '有本事你就跟！' },
+  { id: 'respect', icon: '🤝', label: '这把算你狠！' },
+  { id: 'river', icon: '🙏', label: '河牌救我！' },
+  { id: 'script', icon: '🎬', label: '导演，这剧本不对！' },
+  { id: 'thanks', icon: '💰', label: '感谢老板送的筹码！' },
+  { id: 'hurry', icon: '⏳', label: '别想了，赶紧出牌！' },
+  { id: 'watch', icon: '🍉', label: '我就看看，不说话。' },
+  { id: 'stay', icon: '🌙', label: '今天谁也别想走！' }
 ])
 
 const MUSIC_KEY = 'poker.audio.music'

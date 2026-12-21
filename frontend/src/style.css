@@ -562,12 +562,6 @@ input[aria-invalid="true"] { border-color: #b97164; }
 .bet-chip { position:absolute; padding:3px 6px; transform:translateY(-25px); color:var(--gold-1); background:rgba(3,25,20,.74); border:1px solid rgba(214,173,88,.15); border-radius:10px; font:700 9px/1 var(--font-numeric); font-variant-numeric:tabular-nums; }
 .empty-seat { margin-top:23px; padding:4px 11px; color:rgba(255,255,255,.34); background:transparent; border:1px dashed rgba(255,255,255,.18); border-radius:20px; font-size:9px; line-height:1.4; }
 .empty-seat:not(:disabled):hover { color:var(--gold-1); border-style:solid; border-color:var(--gold-2); background:rgba(214,173,88,.1); }
-.voice-bubble { position:absolute; z-index:8; left:50%; bottom:calc(100% + 4px); width:max-content; max-width:145px; padding:6px 9px; transform:translateX(-50%); color:#16231e; background:#eee4ce; border:1px solid #d4b66c; border-radius:12px 12px 12px 3px; box-shadow:0 7px 18px rgba(0,0,0,.45); font-size:10px; font-weight:750; white-space:nowrap; }
-.voice-bubble::after { content:''; position:absolute; left:18px; bottom:-5px; width:9px; height:9px; transform:rotate(45deg); background:#eee4ce; border-right:1px solid #d4b66c; border-bottom:1px solid #d4b66c; }
-.seat-2 .voice-bubble,.seat-3 .voice-bubble,.seat-4 .voice-bubble { top:calc(100% + 4px); bottom:auto; }
-.seat-2 .voice-bubble::after,.seat-3 .voice-bubble::after,.seat-4 .voice-bubble::after { top:-5px; bottom:auto; border:0; border-left:1px solid #d4b66c; border-top:1px solid #d4b66c; }
-.voice-pop-enter-active,.voice-pop-leave-active { transition:opacity .2s ease,transform .2s ease; }
-.voice-pop-enter-from,.voice-pop-leave-to { opacity:0; transform:translateX(-50%) translateY(6px) scale(.94); }
 
 /* Bet motion */
 .chip-flight-layer { position:absolute; z-index:3; inset:0; overflow:hidden; border-radius:inherit; pointer-events:none; }
@@ -639,16 +633,6 @@ input[aria-invalid="true"] { border-color: #b97164; }
 .bankroll-rebuy small { flex-basis:100%; color:var(--ink-4); font-size:9px; }
 
 /* Optional tools */
-.voice-emote-dock { position:fixed; z-index:56; right:18px; bottom:116px; display:grid; justify-items:end; gap:7px; pointer-events:none; }
-.room-shell.between-hands .voice-emote-dock { bottom:174px; }
-.voice-emote-trigger,.voice-emote-list { pointer-events:auto; }
-.voice-emote-trigger { min-height:40px; padding:8px 12px; color:var(--gold-1); background:rgba(13,53,43,.96); border:1px solid rgba(214,173,88,.35); border-radius:22px; box-shadow:var(--shadow-md); font-size:11px; }
-.voice-emote-trigger span { margin-right:5px; color:var(--green-1); }
-.voice-emote-list { width:278px; padding:8px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; background:rgba(5,27,22,.97); border:1px solid rgba(214,173,88,.28); border-radius:10px; box-shadow:var(--shadow-lg); backdrop-filter:blur(14px); }
-.voice-emote-list button { min-height:40px; padding:7px 8px; display:flex; align-items:center; gap:7px; color:var(--ink-2); text-align:left; background:rgba(19,57,47,.78); border:1px solid var(--line-soft); border-radius:7px; font-size:10px; }
-.voice-emote-list button span { font-size:16px; }
-.voice-tray-enter-active,.voice-tray-leave-active { transition:opacity .18s ease,transform .18s ease; transform-origin:right bottom; }
-.voice-tray-enter-from,.voice-tray-leave-to { opacity:0; transform:translateY(5px) scale(.96); }
 .strategy-panel { position:fixed; z-index:55; right:128px; bottom:104px; width:auto; margin:0; padding:0; color:var(--ink-2); background:linear-gradient(145deg,rgba(10,42,34,.98),rgba(4,24,20,.98)); border:1px solid rgba(214,173,88,.25); border-radius:10px; box-shadow:var(--shadow-md); }
 .strategy-panel > header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .strategy-panel:not(.expanded) > header > div:first-child { display:none; }
@@ -675,7 +659,6 @@ input[aria-invalid="true"] { border-color: #b97164; }
 .strategy-panel > p { margin:10px 0 3px; color:var(--ink-2); font-size:11px; }
 .strategy-note { color:var(--ink-4); font-size:9px; }
 .strategy-loading { padding:16px; color:var(--ink-4); text-align:center; border:1px dashed var(--line-soft); font-size:10px; }
-.room-shell.strategy-open .voice-emote-dock { display:none; }
 .mvp-note { display:none; }
 
 /* Laptop and tablet */
@@ -698,8 +681,6 @@ input[aria-invalid="true"] { border-color: #b97164; }
   .room-shell.active-hand { padding-bottom:98px; }
   .room-shell.between-hands { padding-bottom:164px; }
   .bankroll-bar { bottom:88px; min-height:62px; }
-  .voice-emote-dock { bottom:100px; }
-  .room-shell.between-hands .voice-emote-dock { bottom:156px; }
   .strategy-panel { bottom:94px; }
   .strategy-panel.expanded { bottom:94px; max-height:calc(100dvh - 160px); }
 }
@@ -808,7 +789,6 @@ input[aria-invalid="true"] { border-color: #b97164; }
   .winner-badge { right:-12px; width:20px; height:20px; font-size:10px; }
   .bet-chip { transform:translateY(-20px); font-size:8px; }
   .empty-seat { margin-top:18px; padding:3px 7px; font-size:8px; }
-  .voice-bubble { max-width:108px; padding:5px 7px; font-size:8px; }
 
   .room-shell.active-hand,.room-shell.has-turn-controls,.room-shell.custom-raise-open,.room-shell.between-hands { padding-bottom:0; }
   .room-shell.has-turn-controls .table-stage { height:calc(100dvh - 60px - 172px); padding-top:40px; padding-bottom:54px; }
@@ -863,10 +843,6 @@ input[aria-invalid="true"] { border-color: #b97164; }
   .bankroll-bar > small { display:none; }
   .room-shell.between-hands:not(.chip-manager-open) .table-stage { height:calc(100dvh - 60px - 130px); }
   .room-shell.between-hands:not(.chip-manager-open) .bankroll-bar { height:60px; min-height:60px; }
-  .voice-emote-dock { top:68px; right:8px; bottom:auto!important; display:flex; flex-direction:column-reverse; align-items:flex-end; }
-  .voice-emote-trigger { width:39px; height:39px; padding:0; overflow:hidden; font-size:0; }
-  .voice-emote-trigger span { margin:0; font-size:14px; }
-  .voice-emote-list { width:min(278px,calc(100vw - 16px)); }
   .strategy-panel { top:68px; right:54px; bottom:auto; }
   .strategy-panel:not(.expanded) > header { padding:0; }
   .strategy-panel:not(.expanded) .strategy-head-actions button { min-width:39px; width:39px; min-height:39px; padding:4px; font-size:9px; }
@@ -912,7 +888,7 @@ input[aria-invalid="true"] { border-color: #b97164; }
   .room-shell.between-hands .bankroll-bar { left:0; bottom:0; width:58%; height:96px; min-height:96px; }
   .room-shell.between-hands .control-panel { left:58%; width:42%; height:96px; }
   .room-shell.between-hands .bankroll-summary { display:none; }
-  .voice-emote-dock,.strategy-panel { top:58px; }
+  .strategy-panel { top:58px; }
 }
 
 /* Keep controls in the room flow so short screens and software keyboards cannot cover seats. */
@@ -980,8 +956,7 @@ input[aria-invalid="true"] { border-color: #b97164; }
   .connection span { margin-right:4px; width:5px; height:5px; }
   .room-tools { gap:6px; }
   .room-header h1 { font-size:16px; }
-  .voice-emote-dock,.strategy-panel { top:64px; }
-  .room-shell:has(.connection-banner) .voice-emote-dock,.room-shell:has(.connection-banner) .strategy-panel { top:126px; }
+  .strategy-panel { top:64px; }
   .leave-panel { top:62px; }
   .room-shell ~ .toast { top:68px; bottom:auto; font-size:13px; }
   /* 鱿鱼状态条在窄屏收得更紧：隐藏次要统计，保留进度和剩余标记 */

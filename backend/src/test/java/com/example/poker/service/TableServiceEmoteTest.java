@@ -13,6 +13,34 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 class TableServiceEmoteTest {
     @Test
+    void validatesGiftRecipientsBeforeChargingCooldownAndDoesNotChangeTheHand() {
+        var messaging = mock(SimpMessagingTemplate.class);
+        var service = new TableService(messaging);
+        var session = service.create("好友", "Alice", 3, false, 0);
+        var id = session.table().id();
+        var bob = service.join(id, "Bob");
+        var other = service.create("其他", "Coco", 2, false, 0);
+        var before = service.start(id, session.playerId(), session.reconnectToken());
+        clearInvocations(messaging);
+        for (var target : new java.util.UUID[]{null, session.playerId(), other.playerId()}) {
+            assertThatThrownBy(() -> service.emote(id, session.playerId(), session.reconnectToken(),
+                    "gift-egg", target)).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> service.emote(id, session.playerId(), session.reconnectToken(),
+                "face-cry", bob.playerId())).isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(messaging);
+        var event = service.emote(id, session.playerId(), session.reconnectToken(), "gift-egg", bob.playerId());
+        assertThat(event.targetPlayerId()).isEqualTo(bob.playerId());
+        verify(messaging).convertAndSend("/topic/tables/" + id, event);
+        assertThatThrownBy(() -> service.emote(id, session.playerId(), session.reconnectToken(),
+                "face-laugh")).hasMessageContaining("太快");
+        var after = service.get(id, session.playerId(), session.reconnectToken());
+        assertThat(after.version()).isEqualTo(before.version());
+        assertThat(after.actionDeadline()).isEqualTo(before.actionDeadline());
+        assertThat(after.players()).isEqualTo(before.players());
+    }
+
+    @Test
     void broadcastsOnlyPresetEmotesFromAuthenticatedPlayers() {
         SimpMessagingTemplate messaging = mock(SimpMessagingTemplate.class);
         TableService service = new TableService(messaging);

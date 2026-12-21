@@ -44,8 +44,17 @@ public final class PokerAiStrategy {
         boolean aggressive = profile.style() == AiProfile.Style.AGGRESSIVE;
         double potOdds = context.callAmount() == 0 ? 0
                 : (double) context.callAmount() / Math.max(1, context.pot() + context.callAmount());
-        double aggression = 0.90 + Math.floorMod(context.identity().hashCode(), 25) / 100.0;
+        // Keep individual tells in the public betting style, not in emotes before a decision.
+        double aggression = switch (context.identity()) {
+            case "AI·梅花" -> 1.12;
+            case "AI·阿福" -> 0.94;
+            case "AI·红桃" -> 0.90;
+            case "AI·黑桃" -> 1.0;
+            default -> 0.90 + Math.floorMod(context.identity().hashCode(), 25) / 100.0;
+        };
         double looseness = (Math.floorMod(context.identity().hashCode() / 31, 9) - 4) / 100.0;
+        if ("AI·红桃".equals(context.identity())) looseness = -0.04;
+        if ("AI·黑桃".equals(context.identity())) looseness = 0;
         if (tight) {
             aggression *= 0.86;
             looseness -= 0.07;
@@ -88,13 +97,16 @@ public final class PokerAiStrategy {
                 : Math.max(fairShare + 0.12, potOdds + 0.18);
         boolean valueRaise = context.canRaise() && adjustedEquity * aggression >= raiseThreshold
                 && (strong || random.nextDouble() < (aggressive ? 0.65 : tight ? 0.20 : 0.38));
+        boolean fox = "AI·小河".equals(context.identity());
+        double bluffRate = aggressive ? 0.22 : tight ? 0.03 : fox ? 0.18 : 0.10;
         boolean selectiveBluff = context.canRaise() && context.callAmount() <= context.bigBlind()
                 && context.opponents() == 1 && context.latePosition() && pressure < 0.10
-                && equity >= 0.25 && equity < 0.48 && random.nextDouble() < (aggressive ? 0.22 : tight ? 0.03 : 0.10) * aggression;
+                && equity >= 0.25 && equity < 0.48 && random.nextDouble() < bluffRate * aggression;
 
         if (valueRaise || selectiveBluff) {
             Integer raiseTo = raiseTarget(context, premium);
-            if (raiseTo != null) return new Decision(ActionType.RAISE, raiseTo, equity);
+            if (raiseTo != null) return new Decision(ActionType.RAISE, raiseTo, equity,
+                    fox && selectiveBluff && !valueRaise);
         }
 
         if (context.callAmount() > 0) return new Decision(ActionType.CALL, null, equity);
@@ -203,5 +215,9 @@ public final class PokerAiStrategy {
                           int bigBlind, int stack, int streetBet, boolean canRaise,
                           boolean latePosition) {}
 
-    public record Decision(ActionType action, Integer raiseTo, double equity) {}
+    public record Decision(ActionType action, Integer raiseTo, double equity, boolean showIfUncalled) {
+        public Decision(ActionType action, Integer raiseTo, double equity) {
+            this(action, raiseTo, equity, false);
+        }
+    }
 }
