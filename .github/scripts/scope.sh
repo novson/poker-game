@@ -10,8 +10,6 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
   echo "Missing comparison commit. Select release scope manually." >&2
   exit 1
 }
-# Include the V2.3 application changes from the blocked push in this retry only.
-if [[ "$base" == 7b8aa9e3e2ca8a01323f2ba7571456b0ecf51167 ]]; then echo both; exit 0; fi
 changes=$(git diff --no-renames --name-only "$base" HEAD)
 front=false
 back=false
