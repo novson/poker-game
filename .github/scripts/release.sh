@@ -91,13 +91,7 @@ if [[ $scope != frontend ]]; then
   cp "backend/target/$poker" "$jar.new"
   chmod --reference="$jar" "$jar.new"
   chown --reference="$jar" "$jar.new"
-  # One production rollout of the snapshot-compatible social update, without closing tables.
-  if [[ $scope == both && $revision =~ ^[0-9a-f]{40}$ && $root == /opt/poker-game ]] &&
-     mkdir "$root/backups/.social-ad7f619-once" 2>/dev/null; then
-    echo "One-time social rollout: restart with persisted tables"
-  else
-    check_tables
-  fi
+  check_tables
   backend_changed=true
   mv -f "$jar.new" "$jar"
   systemctl restart poker-game
