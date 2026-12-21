@@ -2,7 +2,7 @@
 set -euo pipefail
 scripts=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
-trap 'if [[ -n ${server:-} ]]; then kill "$server" || true; fi; rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 mkdir repo
 (
@@ -27,33 +27,12 @@ mkdir repo
   [[ $(bash "$scripts/scope.sh" check) == check ]]
   if bash "$scripts/scope.sh" auto missing 2>/dev/null; then exit 1; fi
 )
-export POKER_ROOT=$tmp/host POKER_ENV_FILE=$tmp/config
+export POKER_ROOT=$tmp/host POKER_ENV_FILE=$tmp/missing-config
 export PATH="$tmp/bin:$PATH"
 mkdir -p bin frontend/dist backend/target "$POKER_ROOT"/{frontend/dist,backend/target}
 jar=backend/target/poker-backend-1.0.0.jar
 echo new > "$jar"
 echo new > frontend/dist/index.html
-echo 'POKER_ADMIN_TOKEN="test-only"' > config
-echo '[]' > tables
-python3 - <<'PY' &
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path != '/api/admin/tables' or self.headers.get('X-Admin-Token') != 'test-only':
-            self.send_error(403)
-            return
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(Path('tables').read_bytes())
-    def log_message(self, *args): pass
-server = HTTPServer(('127.0.0.1', 0), Handler)
-Path('port').write_text(str(server.server_port))
-server.serve_forever()
-PY
-server=$!
-for i in {1..100}; do [[ -s port ]] && break; sleep .02; done
-export POKER_LOCAL_API="http://127.0.0.1:$(cat port)"
 cat >bin/curl <<'SH'
 #!/usr/bin/env bash
 case "${!#}" in
@@ -81,13 +60,13 @@ verify() {
 }
 release() { bash "$scripts/release.sh" "$1" test; }
 reset_host
-echo '[{"privateTable":true,"phase":"FLOP"}]' > tables
-if release both; then exit 1; fi
-verify old old 0
+# Releases never query or close tables, even without admin credentials.
+release both
+verify new new 1
+reset_host
 release frontend
 verify old new 0
 reset_host
-echo '[]' > tables
 touch bad-health
 if release both; then exit 1; fi
 verify old old 2
@@ -97,9 +76,6 @@ touch bad-front
 if release both; then exit 1; fi
 verify old old 2
 rm bad-front
-reset_host
-release both
-verify new new 1
 reset_host
 release backend
 verify new old 1

@@ -1170,17 +1170,17 @@ Do not commit `.env` files, credentials, admin tokens, or SSH keys. Configure al
 - 手动可选 `frontend`、`backend`、`both`。仅 main 可发布。找不到比较基准时停止，手动选择范围。
 - 测试、构建、发布脚本模拟检查全部通过后，发布任务使用 production 环境，服务器用 flock 串行执行。
 - 前端使用 dist，后端上传源码在服务器构建。联合发布先校验后端健康与金额配置，再切换前端并检查首页。
-- 服务器脚本依赖 bash、flock、python3、curl、cmp、Maven、JDK 17、systemd。部署私钥使用仓库 Secret `DEPLOY_SSH_KEY`。
+- 服务器脚本依赖 bash、flock、curl、cmp、Maven、JDK 17、systemd。部署私钥使用仓库 Secret `DEPLOY_SSH_KEY`。
 
-### 14.2 牌桌保护
+### 14.2 带桌发布
 
-后端替换前，从服务器本机 /etc/poker-game.env 读取管理员配置，查询全部牌桌。只有明确返回空列表才继续。
-私人桌、等待中及摊牌中的桌子也会拦截。检查失败时关闭发布，清桌后重试。检查与重启间不冻结新建桌。
+后端允许带桌重启，发布脚本不读取管理员凭证，不查询或关闭牌桌。玩家连接会短暂中断。
+恢复对局依赖持久化的 SQLite 快照，默认 JSON 模式只保存账号。修改快照结构时应验证旧版本牌局可恢复。
 若有发布被拦截、取消或失败，后续 push 的比较区间不会自动补齐遗漏组件，请从最新 main 手动选择相应范围。
 
 ### 14.3 验证与回滚
 
-运行 `bash .github/scripts/test-release.sh` 模拟范围选择、拦截、正常发布及回滚。
+运行 `bash .github/scripts/test-release.sh` 模拟范围选择、无管理员凭证发布及回滚。
 备份目录位于 /opt/poker-game/backups/，target-commit 是本次目标提交。发布失败时恢复已切换组件，
 后端还原后重启、复检。回滚成功时任务仍失败，检查 RESTORED / RESTORE_FAILED 日志。仅还原程序，不还原数据。
 进程强杀或主机掉电时需人工核对备份。生产机实际配置以发布时核实为准。

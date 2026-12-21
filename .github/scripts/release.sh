@@ -27,29 +27,6 @@ healthy() {
   return 1
 }
 
-check_tables() {
-  # Use the existing server-side admin configuration. Never print the token or table details.
-  python3 - "${POKER_ENV_FILE:-/etc/poker-game.env}" "$api" <<'PY'
-import http.client, json, shlex, sys, urllib.parse
-with open(sys.argv[1]) as config:
-    values = dict(line.strip().split('=', 1) for line in config if line.startswith('POKER_ADMIN_TOKEN='))
-token, = shlex.split(values['POKER_ADMIN_TOKEN'])
-if not token:
-    sys.exit('Missing admin configuration')
-url = urllib.parse.urlsplit(sys.argv[2])
-if url.hostname != '127.0.0.1':
-    sys.exit('Expected loopback API')
-conn = http.client.HTTPConnection(url.hostname, url.port, timeout=5)
-conn.request('GET', '/api/admin/tables', headers={'X-Admin-Token': token})
-response = conn.getresponse()
-if response.status != 200:
-    sys.exit('Table check failed')
-tables = json.load(response)
-if tables != []:
-    sys.exit('Deployment blocked: tables still exist. Retry after all tables close.')
-PY
-}
-
 rollback() {
   rc=$?
   trap - EXIT
@@ -91,7 +68,6 @@ if [[ $scope != frontend ]]; then
   cp "backend/target/$poker" "$jar.new"
   chmod --reference="$jar" "$jar.new"
   chown --reference="$jar" "$jar.new"
-  check_tables
   backend_changed=true
   mv -f "$jar.new" "$jar"
   systemctl restart poker-game
