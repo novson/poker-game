@@ -4,6 +4,11 @@ export function callAmount(table, player) {
   return Math.max(0, table.currentBet - (player?.streetBet || 0))
 }
 
+export function soloWaitingSeat(table, playerId) {
+  return table?.phase === 'WAITING' && table.players?.length === 1
+    && table.players[0].id === playerId && !table.players[0].ai && !table.players[0].leaving
+}
+
 export function canStart(table) {
   if (squidPenaltyPending(table)) return false
   return ['WAITING', 'SHOWDOWN'].includes(table.phase) && table.players.filter(player =>

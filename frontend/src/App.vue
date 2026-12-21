@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { levels, styles, styleHints } from './services/aiProfile'
 import HandTrend from './components/HandTrend.vue'
 import PokerRoom from './components/PokerRoom.vue'
@@ -9,6 +9,7 @@ import { clearPokerSession, readPokerSession, savePokerSession } from './service
 import { watchTable } from './services/socket'
 import { createTableRefresh, shouldApplyTable, tableExitMessage } from './services/tableSync'
 import { buyInState, defaultSessionBuyIn, tableAvailability } from './services/lobby'
+import { soloWaitingSeat } from './services/rules'
 import { syncServerClock } from './services/clock'
 
 const tables = ref([])
@@ -333,20 +334,46 @@ async function resumeSession(silent = false) {
   loadAdvice()
 }
 
+async function chooseAiTable() {
+  if (busy.value || !soloWaitingSeat(table.value, playerId.value)) return
+  maxPlayers.value = table.value.maxPlayers
+  privateTable.value = true
+  leave()
+  await nextTick()
+  document.querySelector('.create-mode')?.scrollIntoView({ block: 'start' })
+}
+
+async function prepareAiSeat(account, count) {
+  const previous = await api.activeAccountSeat(account.accountId, account.accountToken)
+  if (!previous?.table) return true
+  const { table: old, playerId: viewer, reconnectToken: token } = previous
+  if (!soloWaitingSeat(old, viewer)) {
+    remember(previous)
+    notice.value = old.privateTable ? '已返回原有的 AI 私人桌。新建前请先结算离桌。'
+      : '已有好友牌桌座位，已返回原桌。请先结算离桌，再创建 AI 私人桌。'
+    return false
+  }
+  if (!window.confirm(`「${old.name}」只有你一人，尚未开局。要结算离开这张桌，再创建有 ${count} 位 AI 的私人桌吗？`)) return false
+
+  // The host may have waited on the confirmation while friends joined.
+  const latest = await api.getTable(old.id, viewer, token)
+  if (latest.id !== old.id || latest.version !== old.version || !soloWaitingSeat(latest, viewer)) {
+    throw new Error('原牌桌状态已变化，未离桌。请先继续原牌局查看。')
+  }
+  const result = await api.leave(old.id, viewer, token)
+  if (result.pending !== false) throw new Error('原座位尚未释放，请在原牌桌结算后重试。')
+  clearPokerSession()
+  savedSession.value = null
+  loadTables()
+  return true
+}
+
 async function createTable() {
   if (entryBlocked.value || seatPending.value) return
   if (!nickname.value.trim() || !tableName.value.trim()) return
   if (!createBuyIn.value.valid) { error.value = createBuyIn.value.message; return }
-  seatPending.value = true
-  try { await run(async () => {
-    const account = await ensureAccount()
-    if (!account) return
-    if (await restoreAccountSeat(true)) return
-    const session = await api.createTable({
+  const options = {
     tableName: tableName.value,
-    nickname: nickname.value,
-    accountId: account.accountId,
-    accountToken: account.accountToken,
     maxPlayers: maxPlayers.value,
     privateTable: privateTable.value,
     aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
@@ -355,6 +382,16 @@ async function createTable() {
     squidGame: squidGame.value,
     squidMarkerCount: squidGame.value ? Number(squidMarkerCount.value) : null,
     squidPenaltyBigBlinds: squidGame.value ? Number(squidPenaltyBigBlinds.value) : null
+  }
+  seatPending.value = true
+  try { await run(async () => {
+    const account = await ensureAccount()
+    if (!account) return
+    if (options.privateTable) {
+      if (!await prepareAiSeat(account, options.aiPlayers)) return
+    } else if (await restoreAccountSeat(true)) return
+    const session = await api.createTable({
+      ...options, nickname: nickname.value, accountId: account.accountId, accountToken: account.accountToken
     })
     remember(session)
   }) } finally { seatPending.value = false }
@@ -764,7 +801,7 @@ onBeforeUnmount(() => {
 <template>
   <PokerRoom v-if="table" :table="table" :player-id="playerId" :advice="advice"
     :busy="busy" :connected="connected && tableSynced" :refreshing="refreshing" :emote-event="emoteEvent"
-    @action="action" @chips="adjustChips" @rebuy="rebuy" @start="start" @emote="sendEmote" @leave="leave" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
+    @action="action" @chips="adjustChips" @rebuy="rebuy" @start="start" @emote="sendEmote" @leave="leave" @choose-ai="chooseAiTable" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
   <main v-else class="lobby-shell">
     <nav class="brand">
       <div class="brand-lockup">
@@ -840,7 +877,7 @@ onBeforeUnmount(() => {
             <p>比赛带入从账号金币里锁定，输光了可在局间从钱包追加；其余金币留在钱包不受影响。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前账号金币 {{ availableBalance }}。</p>
           </div>
         </details>
-        <button class="gold wide create-submit" :disabled="entryBlocked || !createBuyIn.valid"><span>{{ seatPending ? '正在入座…' : initializing || settingsLoading ? '正在准备…' : '创建并入座' }}</span><b aria-hidden="true">→</b></button>
+        <button class="gold wide create-submit" :disabled="entryBlocked || !createBuyIn.valid"><span>{{ seatPending ? '正在入座…' : initializing || settingsLoading ? '正在准备…' : privateTable ? `创建 AI 私人桌 · ${aiPlayers} 位 AI` : '创建朋友牌桌' }}</span><b aria-hidden="true">→</b></button>
       </form>
     </section>
 

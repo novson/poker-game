@@ -6,7 +6,7 @@ import { api } from './services/api'
 import { watchTable } from './services/socket'
 
 vi.mock('./services/api', () => ({ api: {
-  settings: vi.fn(), listTables: vi.fn(), accountProfile: vi.fn(), activeAccountSeat: vi.fn(),
+  createTable: vi.fn(), settings: vi.fn(), listTables: vi.fn(), accountProfile: vi.fn(), activeAccountSeat: vi.fn(),
   reconnect: vi.fn(), getTable: vi.fn(), advice: vi.fn(), start: vi.fn(), leave: vi.fn()
 } }))
 vi.mock('./services/socket', () => ({ watchTable: vi.fn(() => () => {}) }))
@@ -90,4 +90,61 @@ it('requires fresh data after reconnecting even if a fallback poll succeeded', a
   window.dispatchEvent(new Event('online'))
   await settle()
   expect(room().getAttribute('connected')).toBe('true')
+})
+
+async function createAiFromLobby(previous, accept = true) {
+  app.unmount()
+  localStorage.clear()
+  localStorage.setItem('poker.account', JSON.stringify({ accountId: 'account', accountToken: 'key' }))
+  const profile = { nickname: 'Alice', chips: 5000 }
+  api.accountProfile.mockResolvedValue(profile)
+  api.settings.mockResolvedValue({ totalChips: 5000, minBuyIn: 1000, maxBuyIn: 4000, defaultBuyIn: 1000 })
+  api.activeAccountSeat.mockResolvedValue(previous && { table: previous, playerId: 'p', reconnectToken: 't' })
+  api.leave.mockResolvedValue({ pending: false, table: null })
+  api.createTable.mockResolvedValue({ table: { ...table, id: 'ai', privateTable: true }, playerId: 'p', reconnectToken: 'u' })
+  app = createApp(App)
+  app.mount(root)
+  await settle()
+  root.querySelector('.create-mode button:last-child').click()
+  await settle()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(accept)
+  try {
+    root.querySelector('.create-submit').click()
+    await settle()
+  } finally { confirm.mockRestore() }
+}
+
+it('creates a private table with opponents after confirming departure from a solo waiting seat', async () => {
+  await createAiFromLobby(table)
+  expect(api.leave).toHaveBeenCalledWith('a', 'p', 't')
+  expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({ privateTable: true, aiPlayers: 5 }))
+  expect(api.leave.mock.invocationCallOrder[0]).toBeLessThan(api.createTable.mock.invocationCallOrder[0])
+})
+
+it('keeps the previous seat when switching to AI is cancelled', async () => {
+  await createAiFromLobby(table, false)
+  expect(api.leave).not.toHaveBeenCalled()
+  expect(api.createTable).not.toHaveBeenCalled()
+  expect(root.querySelector('.resume-banner')).not.toBeNull()
+})
+
+it('does not leave if another player joined during confirmation', async () => {
+  api.getTable.mockResolvedValue({ ...table, version: 2, players: [{ id: 'p' }, { id: 'friend' }] })
+  await createAiFromLobby(table)
+  expect(api.leave).not.toHaveBeenCalled()
+  expect(api.createTable).not.toHaveBeenCalled()
+  expect(root.querySelector('[role="alert"]').textContent).toContain('状态已变化')
+})
+
+it('protects an ongoing game and explains why the previous seat was restored', async () => {
+  await createAiFromLobby({ ...table, phase: 'FLOP', players: [{ id: 'p' }, { id: 'friend' }] })
+  expect(api.leave).not.toHaveBeenCalled()
+  expect(api.createTable).not.toHaveBeenCalled()
+  expect(root.querySelector('[role="status"]').textContent).toContain('已返回原桌')
+})
+
+it('creates the requested AI seats directly when there is no older seat', async () => {
+  await createAiFromLobby(null)
+  expect(api.leave).not.toHaveBeenCalled()
+  expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({ privateTable: true, aiPlayers: 5 }))
 })

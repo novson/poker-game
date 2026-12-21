@@ -6,7 +6,7 @@ import { createPokerAudio, readAudioPreferences, saveAudioPreferences, VOICE_EMO
 import { canTopUpAmount, canRebuyAmount, needsRebuy, suggestedTopUp, suggestedRebuy, topUpToMax } from '../services/chips'
 import { callAmount as getCallAmount, canAllIn, canAutoStartNextHand, canStart as getCanStart,
   maxRaiseTo, minimumRaiseTo, playersNeedingTopUp, quickRaiseTo, shouldAutoOpenTopUp, showdownHoldRemaining,
-  squidPenaltyPrompt, squidPenaltyPending, topUpWaitPrompt, validRaise } from '../services/rules'
+  soloWaitingSeat, squidPenaltyPrompt, squidPenaltyPending, topUpWaitPrompt, validRaise } from '../services/rules'
 import { boardMotion, collectBetFlights, turnClock, winningCardState } from '../services/tableEffects'
 import { remainingUntil } from '../services/clock'
 import { seatsFromViewer } from '../services/tableView'
@@ -21,7 +21,7 @@ const props = defineProps({
   refreshing: Boolean,
   emoteEvent: Object
 })
-const emit = defineEmits(['action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
+const emit = defineEmits(['action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
 const leavePanelOpen = ref(false)
 // 非创建人可以关掉自己眼前的试算面板，但服务端状态不变，刷新后仍会看到
 const settlementDismissed = ref(false)
@@ -888,9 +888,12 @@ onBeforeUnmount(() => {
         <small v-else-if="holdSeconds && publicCountdownVisible" class="hand-hold">{{ nextHandCountdown }} 秒后自动开始下一局</small>
         <small v-else-if="holdSeconds" class="hand-hold">本手结果保留中 · {{ holdSeconds }} 秒后可开始下一局</small>
         <small v-else-if="waitingForOwner" class="hand-hold">等待房主开始下一局</small>
+        <small v-else-if="soloWaitingSeat(table, playerId)">{{ table.privateTable ? '当前没有 AI 入座，可重新建桌' : '朋友牌桌 · 等待好友加入' }}</small>
         <small v-else-if="!canStart">{{ betweenHands ? '等待至少两名玩家准备好筹码' : '等待其他玩家行动' }}</small>
         <small v-else>{{ topUpWaiting.length ? `${topUpWaiting.join('、')} 桌上没筹码了，可等 TA 补码后再开始` : '至少两人即可开始下一局' }}</small>
       </div>
+      <button v-if="soloWaitingSeat(table, playerId)" type="button" class="gold choose-ai"
+        :disabled="busy" @click="emit('choose-ai')">改玩 AI 私人桌</button>
       <div v-if="myTurn" class="actions" :class="{ 'call-only': !customAvailable }" aria-label="牌局操作">
         <div class="time-track" :class="{ urgent: actionClock.urgent }" aria-hidden="true"><i :style="{ transform: 'scaleX(' + actionClock.progress + ')' }"></i></div>
         <button class="danger action-fold" :class="{ recommended: advice?.recommendedAction === 'FOLD' }" :disabled="busy || !connected" @click="act('FOLD')">弃牌</button>

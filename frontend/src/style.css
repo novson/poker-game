@@ -1135,3 +1135,4 @@ input[aria-invalid="true"] { border-color: #b97164; }
   .room-shell .turn-controls .actions .quick-raises button { font-size:11px; }
   .my-hand { font-size:11px; padding:4px 7px; }
 }
+.control-panel .choose-ai { flex: none; min-height: 44px; padding: 8px 12px; font-size: 13px; }
