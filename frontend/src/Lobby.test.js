@@ -72,3 +72,26 @@ it('blocks duplicate submission through the entire account and seat lookup', asy
   await settle()
   expect(api.createTable).toHaveBeenCalledTimes(1)
 })
+
+it.each([true, false])('submits the selected animation and squid options (%s)', async enabled => {
+  api.createAccount.mockResolvedValue({ accountId: 'a', accountToken: 't', profile: { nickname: '测试玩家', chips: 10000 } })
+  api.activeAccountSeat.mockResolvedValue(null)
+  api.createTable.mockRejectedValue(new Error('测试结束'))
+  await mount()
+  const buttons = root.querySelectorAll('.motion-choice button')
+  const squid = root.querySelector('.squid-toggle input')
+  expect(buttons[0].getAttribute('aria-pressed')).toBe('true')
+  expect(squid.checked).toBe(true)
+  if (!enabled) {
+    buttons[1].click()
+    squid.click()
+    await settle()
+  }
+  expect(buttons[enabled ? 0 : 1].getAttribute('aria-pressed')).toBe('true')
+  root.querySelector('.create-submit').click()
+  await settle()
+  expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({
+    enhancedAnimations: enabled, squidGame: enabled, squidMarkerCount: enabled ? 6 : null,
+    squidPenaltyBigBlinds: enabled ? 2 : null
+  }))
+})

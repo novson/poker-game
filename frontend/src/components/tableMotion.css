@@ -1,0 +1,47 @@
+/* The extra face is purely decorative. A concealed card still only renders its back. */
+.enhanced .playing-card:not(.hidden)::after {
+  content:'♦'; display:grid; place-items:center; position:absolute; inset:-1px;
+  border-radius:inherit; border:2px solid #f6e4bc; color:#edd090; font-size:18px;
+  background:repeating-linear-gradient(45deg,#0b3b31 0 4px,#125345 4px 8px);
+  transform:rotateY(180deg) translateZ(1px); backface-visibility:hidden;
+}
+.motion-layer { position:absolute; inset:0; z-index:3; pointer-events:none; }
+.chip-stream { position:absolute; animation:stream-life .94s var(--lag) both; }
+.chip-stream i {
+  position:absolute; width:15px; height:15px; margin:-8px; border-radius:50%;
+  background:radial-gradient(circle,#d9ab54 0 29%,#80531f 30% 40%,transparent 41%),
+    repeating-conic-gradient(#ffe39a 0 28deg,#ad6829 28deg 45deg);
+  border:1px solid #ffdf91; box-shadow:0 2px #80521d,0 5px 6px #0006;
+  animation:chip-arc .53s cubic-bezier(.26,.62,.38,1) calc(var(--lag) + var(--n) * 37ms) both;
+}
+.chip-stream:not(.payout) i:nth-child(even) {
+  background:radial-gradient(circle,#b33d34 0 32%,#80251c 33% 42%,transparent 43%),
+    repeating-conic-gradient(#ffebe0 0 28deg,#ce4534 28deg 45deg);
+  border-color:#ffb5a6; box-shadow:0 2px #72231d,0 5px 6px #0006;
+}
+.chip-stream strong { position:absolute; color:#ffe1a2; font:800 11px var(--font-numeric);
+  text-shadow:0 1px 4px black; animation:bet-rise .68s var(--lag) both; }
+@keyframes stream-life { from { opacity:1 } to { opacity:1 } }
+@keyframes chip-arc {
+  0% { opacity:0; transform:scale(.65) }
+  17%,80% { opacity:1 }
+  46% { transform:translate(calc(var(--tx) * .46 + var(--arc)),calc(var(--ty) * .46 - 18px)) rotate(155deg) scale(1.16) }
+  100% { opacity:0; transform:translate(var(--tx),var(--ty)) rotate(340deg) scale(.7) }
+}
+@keyframes bet-rise {
+  from { opacity:0; transform:translate(-50%,0) }
+  28%,65% { opacity:1 }
+  to { opacity:0; transform:translate(calc(var(--tx) * .55 - 50%),calc(var(--ty) * .55 - 26px)) }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .enhanced .playing-card.highlighted::before {
+    content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:linear-gradient(110deg,transparent 35%,#fff8caee 50%,transparent 65%) 150% 0 / 300% 100%;
+    animation:hand-sheen .85s .62s both;
+  }
+  .enhanced .seat.all-in .player-chip::before { animation:all-in-drop .42s ease-out; }
+  .enhanced .seat.active .seat-avatar { animation:turn-ring 1.5s ease-out infinite; }
+}
+@keyframes turn-ring { from { box-shadow:0 0 0 0 #ffde8680 } to { box-shadow:0 0 0 7px #ffde8600 } }
+@keyframes hand-sheen { from { background-position:100% 0 } to { background-position:0 0 } }
+@keyframes all-in-drop { from { opacity:0; transform:translate(-50%,-12px) scale(1.7) } }

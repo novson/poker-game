@@ -29,6 +29,20 @@ class SqliteRecoveryTest {
     }
 
     @Test
+    void guestsAndReconnectedPlayersShareClassicModeWithSquidEnabled() {
+        var service = tables(open());
+        var host = service.create("Classic", "Alex", null, null, 2, false, 0, 2000,
+                true, 6, 2, null, false);
+        var id = host.table().id();
+        var guest = service.join(id, "Bob", null, null, 2000);
+        assertThat(guest.table().enhancedAnimations()).isFalse();
+        assertThat(guest.table().squid().enabled()).isTrue();
+        var restored = tables(open()).get(id, guest.playerId(), guest.reconnectToken());
+        assertThat(restored.enhancedAnimations()).isFalse();
+        assertThat(restored.squid().markerTotal()).isEqualTo(6);
+    }
+
+    @Test
     void importsOnceResumesMidHandAndSettlesExactlyOnce() throws Exception {
         Path json = dir.resolve("accounts.json");
         var legacy = new AccountService(mapper, settings, json);
@@ -163,6 +177,7 @@ class SqliteRecoveryTest {
         assertThat(next.version()).isEqualTo(started.version() + 1);
         assertThat(next.lastAiAction()).isNotNull();
         var restored = tables(open()).get(id, host.playerId(), host.reconnectToken());
+        assertThat(restored.enhancedAnimations()).isTrue();
         assertThat(restored.aiProfile()).isEqualTo(profile);
         assertThat(restored.players()).filteredOn(player -> player.ai()).extracting("aiStyle")
                 .containsExactly(AiProfile.Style.TIGHT, AiProfile.Style.AGGRESSIVE, AiProfile.Style.BALANCED);

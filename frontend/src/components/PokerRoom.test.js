@@ -437,3 +437,48 @@ it('hides custom bets for a short all-in and still offers a call', () => {
   expect(root.querySelector('.all-in-button').disabled).toBe(false)
   expect(root.querySelector('.action-call').textContent).toContain('跟注 20')
 })
+
+describe('table animation mode', () => {
+  it('animates only new bets and pays every winner once, without replay on refresh', async () => {
+    const table = reactive(tableWith([seat('me', 'Alice', 1980, { handBet: 20 }),
+      seat('bob', 'Bob', 1980, { seat: 1, handBet: 20 })], { phase: 'FLOP', enhancedAnimations: true }))
+    mountRoom(table)
+    expect(root.querySelector('.chip-stream')).toBeNull()
+    table.players[0].handBet = 100
+    await nextTick()
+    expect(root.querySelector('.chip-stream strong').textContent).toBe('+80')
+    table.phase = 'SHOWDOWN'
+    table.players.forEach(p => { p.winner = true })
+    await nextTick()
+    table.version++
+    table.players = [...table.players]
+    await nextTick()
+    expect(root.querySelectorAll('.chip-stream.payout')).toHaveLength(2)
+    table.handNumber++
+    table.phase = 'PREFLOP'
+    await nextTick()
+    expect(root.querySelector('.payout')).toBeNull()
+  })
+
+  it('respects reduced motion while keeping the final board visible', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    const table = reactive(tableWith([seat('me', 'Alice', 1000)], { phase: 'FLOP', enhancedAnimations: true }))
+    mountRoom(table)
+    table.communityCards = ['A♣', '3♥', '5♠']
+    table.players[0].handBet = 20
+    await nextTick()
+    expect(root.querySelector('.chip-stream')).toBeNull()
+    expect(root.querySelectorAll('.community-cards .playing-card')).toHaveLength(3)
+  })
+
+  it('keeps original card and chip animations for old tables', async () => {
+    const table = reactive(tableWith([seat('me', 'Alice', 1000)], { phase: 'FLOP' }))
+    mountRoom(table)
+    table.communityCards = ['A♣', '3♥', '5♠']
+    table.players[0].handBet = 20
+    await nextTick()
+    expect(root.querySelectorAll('.motion-flop')).toHaveLength(3)
+    expect(root.querySelector('.chip-flight')).not.toBeNull()
+    expect(root.querySelector('.motion-layer')).toBeNull()
+  })
+})

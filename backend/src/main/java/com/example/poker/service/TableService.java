@@ -151,6 +151,14 @@ public class TableService {
                                          Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
                                          Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
                                          AiProfile profile) {
+        return create(tableName, nickname, accountId, accountToken, maxPlayers, privateTable, aiPlayers, buyIn,
+                squidGame, squidMarkerCount, squidPenaltyBigBlinds, profile, true);
+    }
+
+    public TableViews.SessionView create(String tableName, String nickname, UUID accountId, UUID accountToken,
+                                         Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
+                                         Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
+                                         AiProfile profile, boolean enhancedAnimations) {
         int seats = maxPlayers == null ? 6 : maxPlayers;
         boolean isPrivate = Boolean.TRUE.equals(privateTable);
         int aiCount = aiPlayers == null ? 0 : aiPlayers;
@@ -171,6 +179,7 @@ public class TableService {
         PokerTable table = new PokerTable(UUID.randomUUID(), tableName.trim(), seats,
                 values.totalChips(), values.minBuyIn(), values.defaultBuyIn(), values.maxBuyIn(),
                 values.smallBlind(), values.bigBlind(), isPrivate, squid, markerCount, penaltyBlinds);
+        table.configureAnimations(enhancedAnimations);
         if (isPrivate) table.configureAi(profile);
         PlayerState player = seat(table, nickname, accountId, accountToken, buyIn);
         try {

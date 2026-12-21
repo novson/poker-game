@@ -33,6 +33,16 @@ public final class PokerTable {
     private final transient Supplier<Deck> deckFactory;
     private transient Clock clock = Clock.systemUTC();
     private long version;
+    // Existing snapshots without this field retain the classic presentation.
+    private boolean enhancedAnimations;
+
+    public boolean enhancedAnimations() { return enhancedAnimations; }
+
+    public synchronized void configureAnimations(boolean enhanced) {
+        if (!players.isEmpty()) throw new IllegalStateException("只能在入座前设置牌桌动画");
+        enhancedAnimations = enhanced;
+    }
+
     private AiProfile aiProfile = AiProfile.DEFAULT;
 
     public AiProfile aiProfile() { return aiProfile; }

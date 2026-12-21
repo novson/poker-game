@@ -5,6 +5,8 @@ import TableArt from './TableArt.vue'
 import TableSocial from './TableSocial.vue'
 import { persona } from '../services/social'
 import './social.css'
+import './tableMotion.css'
+import { useTableMotion } from '../services/tableMotion'
 import PlayingCard from './PlayingCard.vue'
 import { createPokerAudio, readAudioPreferences, saveAudioPreferences } from '../services/audio'
 import { canTopUpAmount, canRebuyAmount, needsRebuy, suggestedTopUp, suggestedRebuy, topUpToMax } from '../services/chips'
@@ -29,6 +31,7 @@ const leavePanelOpen = ref(false)
 // 非创建人可以关掉自己眼前的试算面板，但服务端状态不变，刷新后仍会看到
 const settlementDismissed = ref(false)
 const tableStage = ref(null)
+const { trails, removeTrail } = useTableMotion(props, tableStage)
 const sceneLayout = ref(roomLayout(375, 435, true))
 let stageObserver
 const savedAudio = readAudioPreferences()
@@ -283,6 +286,7 @@ watch(() => ({
     handBet: player.handBet
   }))
 }), snapshot => {
+  if (props.table.enhancedAnimations) return
   if (!betsInitialized) {
     previousBets = new Map(snapshot.players.map(player => [player.id, Number(player.handBet) || 0]))
     previousHandNumber = snapshot.handNumber
@@ -706,6 +710,7 @@ onBeforeUnmount(() => {
       </button>
 
       <div v-if="squidDetailOpen" class="squid-detail">
+        <small class="squid-round-info">第 {{ table.squid.round }} 轮 · 剩余 {{ table.squid.markersRemaining }} 个标记 · 每位鱿鱼向每位有标记者赔付 {{ table.squid.penaltyAmount }} 筹码</small>
         <div class="squid-markers">
           <span v-for="player in table.squid.players" :key="player.id" class="squid-chip"
             :class="{ squid: player.squidId, marked: player.markers > 0 }">
@@ -743,7 +748,7 @@ onBeforeUnmount(() => {
 
     <section ref="tableStage" class="table-stage">
       <div class="table-scene" :style="{ width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
-      <div class="poker-table" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
+      <div class="poker-table" :class="{ enhanced: table.enhancedAnimations }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
         <div class="felt-copy">
           <span><i>♠</i> RIVER ROOM <i>♦</i></span>
           <small>NO LIMIT · {{ table.smallBlind }}/{{ table.bigBlind }}</small>
@@ -753,7 +758,7 @@ onBeforeUnmount(() => {
             <PlayingCard v-for="(card, index) in table.communityCards"
               :key="`${table.handNumber}-${card}-${index}`"
               :value="card"
-              :motion="communityEffect(index).name"
+              :motion="table.enhancedAnimations ? '' : communityEffect(index).name"
               :delay="communityEffect(index).delay"
               :highlighted="communityHighlighted(card)"
               :muted="communityMuted(card)" />
@@ -768,7 +773,15 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="chip-flight-layer" aria-hidden="true">
+        <div v-if="table.enhancedAnimations" class="motion-layer" aria-hidden="true">
+          <div v-for="t in trails" :key="t.id" class="chip-stream" :class="{ payout: !t.amount }"
+            :style="t.style" @animationend.self="removeTrail(t.id)" @animationcancel.self="removeTrail(t.id)">
+            <i v-for="n in (t.amount ? 4 : 8)" :key="n"
+              :style="{ '--n': n, '--arc': (n % 3 - 1) * 13 + 'px' }"></i>
+            <strong v-if="t.amount">+{{ t.amount }}</strong>
+          </div>
+        </div>
+        <div v-else class="chip-flight-layer" aria-hidden="true">
           <div v-for="flight in chipFlights" :key="flight.id"
             class="chip-flight" :class="`chip-flight-${flight.position}`"
             :style="{ '--flight-delay': `${flight.delay}ms` }">
@@ -789,7 +802,7 @@ onBeforeUnmount(() => {
               <PlayingCard v-for="(card, index) in seat.player.cards"
                 :key="`${table.handNumber}-${seat.player.id}-${card}-${index}`"
                 :value="card"
-                :motion="holeCardMotion(seat.player, card)"
+                :motion="table.enhancedAnimations ? '' : holeCardMotion(seat.player, card)"
                 :delay="seat.position * 45 + index * 100"
                 :highlighted="holeCardHighlighted(seat.player, card)"
                 :muted="holeCardMuted(seat.player, card)"

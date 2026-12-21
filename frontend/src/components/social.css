@@ -134,3 +134,22 @@
 }
 .gift-flight .fuse b { display:block; animation:countdown .55s .55s steps(3) both; }
 @keyframes countdown { to { transform:translateY(-100%); } }
+
+/* Keep the squid details button clear of the fixed social and strategy controls. */
+@media (min-width:701px) and (max-width:1350px) {
+  .room-shell:has(.social-dock) .squid-bar { padding-right:66px; }
+}
+@media (max-width:700px) {
+  .room-shell { --social-space:0px; --strategy-space:0px; }
+  .room-shell:has(.social-dock) { --social-space:46px; }
+  .room-shell:has(.strategy-panel:not(.expanded)) { --strategy-space:46px; --social-space:46px; }
+  .room-shell .squid-bar { padding-right:calc(9px + var(--social-space) + var(--strategy-space)); min-height:45px; }
+  .room-shell .squid-bar-stat { display:none; }
+  .room-shell .squid-bar-progress { min-width:0; }
+  .room-shell .squid-bar-progress > i { min-width:0; }
+  .room-shell .squid-bar-title { white-space:nowrap; }
+}
+.squid-round-info { display:none; }
+@media (max-width:700px) {
+  .squid-round-info { display:block; font-size:11px; color:var(--ink-2); }
+}

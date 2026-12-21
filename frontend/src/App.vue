@@ -42,7 +42,8 @@ const aiPlayers = ref(maxPlayers.value - 1)
 const tableSettings = ref({ totalChips: 10000, minBuyIn: 1000, defaultBuyIn: 2000,
   maxBuyIn: 4000, smallBlind: 10, bigBlind: 20 })
 const buyIn = ref(2000)
-const squidGame = ref(false)
+const enhancedAnimations = ref(true)
+const squidGame = ref(true)
 const squidMarkerCount = ref(6)
 const squidPenaltyBigBlinds = ref(2)
 const availableBalance = computed(() => accountProfile.value?.chips ?? tableSettings.value.totalChips)
@@ -379,6 +380,7 @@ async function createTable() {
     aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
     aiPlayers: privateTable.value ? aiPlayers.value : 0,
     buyIn: Number(buyIn.value),
+    enhancedAnimations: enhancedAnimations.value,
     squidGame: squidGame.value,
     squidMarkerCount: squidGame.value ? Number(squidMarkerCount.value) : null,
     squidPenaltyBigBlinds: squidGame.value ? Number(squidPenaltyBigBlinds.value) : null
@@ -863,12 +865,23 @@ onBeforeUnmount(() => {
         </div>
         <p id="create-buy-in-help" class="buy-in-help" :class="{ invalid: !createBuyIn.valid }">{{ createBuyIn.message || `本场比赛带入 ${createBuyIn.minimum}–${createBuyIn.maximum} · 账号金币 ${availableBalance}` }}</p>
         <div v-if="!settingsReady && !settingsLoading && !initializing" class="lobby-error" role="alert">金额规则加载失败，重试后即可入座。<button type="button" @click="loadSettings">重试</button></div>
+        <div class="table-options">
+          <div class="motion-choice" role="group" aria-label="牌桌动画">
+            <button v-for="full in [true, false]" :key="String(full)" type="button"
+              :aria-pressed="enhancedAnimations === full" @click="enhancedAnimations = full">
+              <i aria-hidden="true"><b></b><b v-if="full"></b><b v-if="full"></b></i>
+              {{ full ? '动画全面升级版' : '旧版简洁版' }}
+            </button>
+          </div>
+          <label class="squid-toggle"><input v-model="squidGame" type="checkbox" />鱿鱼游戏
+            <small v-if="squidGame">{{ squidMarkerCount }} 个标记 · 罚金每人 {{ squidPenaltyBigBlinds }} BB</small>
+          </label>
+        </div>
         <details class="create-advanced">
-          <summary><span>更多设置</span><small>牌桌名称、AI 数量与金额说明</small></summary>
+          <summary><span>更多设置</span><small>桌名、AI 数量与鱿鱼规则</small></summary>
           <div class="create-advanced-body">
             <label>牌桌名称<input v-model="tableName" maxlength="30" required /></label>
             <label v-if="privateTable">AI 选手数量<select v-model.number="aiPlayers"><option v-for="n in maxPlayers - 1" :key="n" :value="n">{{ n }} 位 AI</option></select></label>
-            <label class="squid-toggle"><input v-model="squidGame" type="checkbox" /><span>支持鱿鱼游戏</span></label>
             <div v-if="squidGame" class="squid-options">
               <label>鱿鱼标记数量<input v-model.number="squidMarkerCount" type="number" min="2" max="60" step="1" required /></label>
               <label>罚金（每个 BB）<input v-model.number="squidPenaltyBigBlinds" type="number" min="1" max="100" step="1" required /></label>

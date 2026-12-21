@@ -221,8 +221,19 @@ label > small { color: var(--ink-4); font-size: 11px; font-weight: 450; line-hei
 .create-advanced-body { padding: 0 12px 12px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; border-top: 1px solid var(--line-soft); }
 .create-advanced-body label { margin-top: 11px; }
 .create-advanced-body p { grid-column: 1/-1; margin: 0; color: var(--ink-4); font-size: 10px; }
-.create-advanced-body .squid-toggle { grid-column: 1/-1; margin-top: 12px; display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12px; }
-.create-advanced-body .squid-toggle input { width: auto; margin: 0; }
+.table-options { display:grid; gap:10px; }
+.motion-choice { display:grid; grid-template-columns:1.12fr 1fr; gap:5px; padding:4px; border:1px solid var(--line-soft); border-radius:11px; background:#031815; }
+.motion-choice button { display:flex; align-items:center; justify-content:center; gap:9px; min-height:39px; padding:5px 2px; font-size:12px; background:transparent; color:var(--ink-3); border:1px solid transparent; border-radius:8px; }
+.motion-choice button[aria-pressed=true] { color:var(--gold-1); background:linear-gradient(120deg,#403923,#272b20); border-color:#ba9654; }
+.motion-choice i { position:relative; width:12px; height:16px; }
+.motion-choice b { position:absolute; inset:0; border:1px solid currentColor; border-radius:2px; transform-origin:center bottom; }
+.motion-choice b:first-child:not(:only-child) { transform:rotate(-23deg); opacity:.5; }
+.motion-choice b:nth-child(2) { transform:rotate(23deg); opacity:.5; }
+.motion-choice b:last-child { background:#15271e; display:grid; place-items:center; }
+.motion-choice b:last-child::after { content:'♦'; font:10px/1 serif; }
+.table-options .squid-toggle { display:flex; align-items:center; gap:7px; margin:0; color:var(--ink-2); font-size:12px; cursor:pointer; }
+.table-options .squid-toggle input { width:17px; height:17px; margin:0; accent-color:var(--gold-2); }
+.table-options .squid-toggle small { margin-left:auto; font-size:10px; color:var(--ink-3); }
 .create-advanced-body .squid-options { grid-column: 1/-1; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding: 10px; background: rgba(214,173,88,.05); border: 1px solid rgba(214,173,88,.22); border-radius: 9px; }
 .create-advanced-body .squid-options p { grid-column: 1/-1; }
 .create-submit { min-height: 52px; margin-top: 1px; display: flex; align-items: center; justify-content: space-between; padding-left: 18px; padding-right: 14px; }

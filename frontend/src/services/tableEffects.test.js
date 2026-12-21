@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { boardMotion, collectBetFlights, turnClock, winningCardState } from './tableEffects'
 
+import { dealOrder } from './tableMotion'
+
 describe('table effects', () => {
+  it('deals clockwise after the dealer and skips unoccupied and sitting-out seats', () => {
+    expect(dealOrder([
+      { id: 'dealer', seat: 3, dealer: true, count: 2 },
+      { id: 'next', seat: 5, count: 2 },
+      { id: 'waiting', seat: 4, count: 0 },
+      { id: 'firstSeat', seat: 0, count: 2 }
+    ])).toEqual(['next', 'firstSeat', 'dealer'])
+  })
+
   it('assigns staged motions to flop, turn, and river cards', () => {
     expect([0, 1, 2].map(index => boardMotion(index).name)).toEqual(['flop', 'flop', 'flop'])
     expect(boardMotion(3).name).toBe('turn')
