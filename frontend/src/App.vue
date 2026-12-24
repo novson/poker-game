@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { levels, styles, styleHints } from './services/aiProfile'
 import HandTrend from './components/HandTrend.vue'
+import { useRiver } from './services/river'
 import PokerRoom from './components/PokerRoom.vue'
 import { api } from './services/api'
 import { clearPokerAccount, normalizeLoginCodeInput, readPokerAccount, savePokerAccount } from './services/account'
@@ -62,6 +63,8 @@ let leavingTableId = ''
 const error = ref('')
 const connected = ref(false)
 const room = ref(null)
+const online = computed(() => connected.value && tableSynced.value)
+const { display, step, finish, comeback } = useRiver(table, online)
 const savedSession = ref(readPokerSession())
 const adminOpen = ref(false)
 const adminToken = ref(sessionStorage.getItem('poker.adminToken') || '')
@@ -801,7 +804,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PokerRoom ref="room" v-if="table" :table="table" :player-id="playerId" :advice="advice"
+  <PokerRoom ref="room" v-if="table" :table="display" :player-id="playerId" :advice="step ? null : advice"
+    :river-step="step" :comeback="comeback" @skip-river="finish"
     :busy="busy" :connected="connected && tableSynced" :refreshing="refreshing"
     @action="action" @chips="adjustChips" @rebuy="rebuy" @start="start" @emote="sendEmote" @leave="leave" @choose-ai="chooseAiTable" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
   <main v-else class="lobby-shell">

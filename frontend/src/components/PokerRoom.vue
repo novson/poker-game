@@ -20,13 +20,15 @@ import { roomLayout } from '../services/roomLayout'
 
 const props = defineProps({
   table: Object,
+  riverStep: String,
+  comeback: String,
   playerId: String,
   advice: Object,
   busy: Boolean,
   connected: Boolean,
   refreshing: Boolean
 })
-const emit = defineEmits(['action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
+const emit = defineEmits(['skip-river', 'action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
 const leavePanelOpen = ref(false)
 // 非创建人可以关掉自己眼前的试算面板，但服务端状态不变，刷新后仍会看到
 const settlementDismissed = ref(false)
@@ -396,7 +398,7 @@ watch([myTurn, () => props.connected, () => props.table.version, turnExpired], (
 })
 
 function act(type, amount = raiseTo.value) {
-  if (props.busy || !props.connected || !myTurn.value || turnExpired.value) return
+  if (props.riverStep || props.busy || !props.connected || !myTurn.value || turnExpired.value) return
   if (type === 'ALL_IN' || (type === 'RAISE' && Number(amount) === maxRaiseTo(props.table, me.value))) {
     if (allInAllowed.value) allInDialog.value.showModal()
     return
@@ -407,7 +409,7 @@ function act(type, amount = raiseTo.value) {
 function confirmAllIn() {
   if (!allInDialog.value.open) return
   allInDialog.value.close()
-  if (props.busy || !props.connected || !myTurn.value || !allInAllowed.value || turnExpired.value) return
+  if (props.riverStep || props.busy || !props.connected || !myTurn.value || !allInAllowed.value || turnExpired.value) return
   emit('action', { type: 'ALL_IN', raiseTo: null })
 }
 
@@ -748,7 +750,7 @@ onBeforeUnmount(() => {
 
     <section ref="tableStage" class="table-stage">
       <div class="table-scene" :style="{ width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
-      <div class="poker-table" :class="{ enhanced: table.enhancedAnimations }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
+      <div class="poker-table" :class="{ enhanced: table.enhancedAnimations, 'river-focus': riverStep && riverStep !== 'runout' }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
         <div class="felt-copy">
           <span><i>♠</i> RIVER ROOM <i>♦</i></span>
           <small>NO LIMIT · {{ table.smallBlind }}/{{ table.bigBlind }}</small>
@@ -758,11 +760,19 @@ onBeforeUnmount(() => {
             <PlayingCard v-for="(card, index) in table.communityCards"
               :key="`${table.handNumber}-${card}-${index}`"
               :value="card"
+              :class="{ 'river-face': index === 4 && riverStep === 'face' }"
               :motion="table.enhancedAnimations ? '' : communityEffect(index).name"
               :delay="communityEffect(index).delay"
               :highlighted="communityHighlighted(card)"
               :muted="communityMuted(card)" />
-            <div v-for="index in 5 - table.communityCards.length" :key="`slot-${index}`" class="empty-card"></div>
+            <PlayingCard v-if="riverStep === 'cover'" key="river-cover" class="river-cover" />
+            <template v-else>
+              <div v-for="index in 5 - table.communityCards.length" :key="`slot-${index}`" class="empty-card"></div>
+            </template>
+            <button v-if="riverStep" class="river-skip" type="button" @click="emit('skip-river')">
+              {{ riverStep === 'runout' ? '全押发牌' : '河牌' }} · 跳过 ›
+            </button>
+            <span v-if="comeback" class="river-comeback" role="status">河牌逆转</span>
           </div>
           <div class="board-summary">
             <div class="pot" :class="{ collecting: chipFlights.length }">{{ settledPot != null ? '结算底池' : '底池' }} <strong>{{ settledPot ?? table.pot }}</strong></div>
@@ -794,6 +804,7 @@ onBeforeUnmount(() => {
           active: seat.player?.currentTurn,
           mine: seat.player?.id === playerId,
           winner: seat.player?.winner,
+          comeback: comeback && seat.player?.id === comeback,
            'all-in': seat.player?.status === 'ALL_IN',
            folded: seat.player?.status === 'FOLDED'
         }]">
@@ -918,7 +929,7 @@ onBeforeUnmount(() => {
       </div>
       <button v-if="soloWaitingSeat(table, playerId)" type="button" class="gold choose-ai"
         :disabled="busy" @click="emit('choose-ai')">改玩 AI 私人桌</button>
-      <div v-if="myTurn" class="actions" :class="{ 'call-only': !customAvailable }" aria-label="牌局操作">
+      <div v-if="myTurn" :inert="!!riverStep" class="actions" :class="{ 'call-only': !customAvailable }" aria-label="牌局操作">
         <div class="time-track" :class="{ urgent: actionClock.urgent }" aria-hidden="true"><i :style="{ transform: 'scaleX(' + actionClock.progress + ')' }"></i></div>
         <button class="danger action-fold" :class="{ recommended: advice?.recommendedAction === 'FOLD' }" :disabled="busy || !connected" @click="act('FOLD')">弃牌</button>
         <button v-if="callAmount === 0" class="action-call" :class="{ recommended: advice?.recommendedAction === 'CHECK' }" :disabled="busy || !connected" @click="act('CHECK')">过牌</button>

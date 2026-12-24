@@ -45,3 +45,54 @@
 @keyframes turn-ring { from { box-shadow:0 0 0 0 #ffde8680 } to { box-shadow:0 0 0 7px #ffde8600 } }
 @keyframes hand-sheen { from { background-position:100% 0 } to { background-position:0 0 } }
 @keyframes all-in-drop { from { opacity:0; transform:translate(-50%,-12px) scale(1.7) } }
+
+/* Isolate the reveal on the felt so the timer and the skip control stay legible. */
+.enhanced .community-cards { position:relative; }
+.enhanced.river-focus .board {
+  background:radial-gradient(ellipse at 74% 45%, #dfa84624, #00100ed9 62%);
+  border-radius:inherit; animation:river-dim .25s both;
+}
+.river-focus .community-cards > .playing-card:nth-child(-n+4) { filter:brightness(.65); }
+.river-focus .river-cover, .river-focus .river-face {
+  z-index:6; transform-origin:center; box-shadow:0 0 0 2px #f9d988,0 0 26px 5px #f0b54599,0 9px 18px #001812;
+}
+.river-focus .river-cover {
+  animation:river-lift 1.3s both;
+  background:repeating-linear-gradient(45deg,#072f2e 0 4px,#155344 4px 6px);
+}
+.river-cover .card-back { color:#ffecad; border-color:#ffdf91; background:#10342e; }
+.river-focus .river-face { animation:river-land .48s ease-out both; }
+.river-skip, .river-comeback {
+  position:absolute; left:50%; bottom:calc(100% + 8px); transform:translateX(-50%);
+  padding:6px 12px; white-space:nowrap; font:700 12px/1.2 var(--font-ui);
+  border-radius:16px; color:#ffe8af; background:#102c24; border:1px solid #bd9c5c;
+  z-index:8; pointer-events:auto;
+}
+.river-skip::after { content:''; position:absolute; inset:-7px; }
+.river-comeback {
+  background:linear-gradient(115deg,#a25b17,#ffe5a2 41%,#efb949 76%,#b37622);
+  color:#35200a; letter-spacing:.13em; box-shadow:0 0 22px #ffc45373;
+  animation:river-triumph 1.9s both; pointer-events:none;
+}
+.enhanced .seat.comeback .player-chip { animation:river-prize .9s ease-out 2; }
+.actions[inert] { opacity:.5; }
+@keyframes river-dim { from { opacity:.72 } to { opacity:1 } }
+@keyframes river-lift {
+  0% { transform:translate(-55%,35%) scale(.78) rotate(-10deg); opacity:0 }
+  22% { transform:translate(-13%,-8%) scale(1.33) rotate(-3deg); opacity:1 }
+  76% { transform:translate(-13%,-13%) scale(1.38) }
+  100% { transform:translate(-13%,-13%) scale(1.38) perspective(500px) rotateY(90deg) }
+}
+@keyframes river-land {
+  0% { transform:translate(-13%,-13%) scale(1.38) perspective(500px) rotateY(-90deg) }
+  62% { transform:translate(-13%,-13%) scale(1.38) perspective(500px) rotateY(0deg) }
+  100% { transform:none }
+}
+@keyframes river-triumph {
+  0%,100% { opacity:0; scale:.7 }
+  16%,82% { opacity:1; scale:1 }
+}
+@keyframes river-prize {
+  from { box-shadow:0 0 0 1px #ffdb7a,0 0 20px #ffbc42 }
+  to { box-shadow:0 0 0 18px #ffdb7a00,0 0 32px #ffbc4200 }
+}

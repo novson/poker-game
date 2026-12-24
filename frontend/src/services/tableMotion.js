@@ -83,9 +83,11 @@ export function useTableMotion(props, stage) {
     const board = root.querySelectorAll('.community-cards .playing-card')
     const first = fresh ? 0 : prev.board
     const boardDelay = i => (i - first) * 105
-    const boardDuration = i => [520, 520, 520, 630, 760][i]
-    const wait = now.board > first ? boardDelay(now.board - 1) + boardDuration(now.board - 1) : 0
-    for (let i = first; i < board.length; i++) {
+    const skipped = now.board === 5 && first < 5 && !props.riverStep
+    const boardDuration = i => props.riverStep ? 340 : [520, 520, 520, 630, 760][i]
+    const wait = !skipped && now.board > first ? boardDelay(now.board - 1) + boardDuration(now.board - 1) : 0
+    for (let i = first; i < now.board; i++) {
+      if (skipped || (i === 4 && props.riverStep)) continue
       const origin = i < 3 ? { x: hub.x, y: hub.y - 28 } : { x: hub.x + 35, y: hub.y - 8 }
       flip(board[i], origin, boardDelay(i), boardDuration(i))
     }
