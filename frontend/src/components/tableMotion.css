@@ -96,3 +96,30 @@
   from { box-shadow:0 0 0 1px #ffdb7a,0 0 20px #ffbc42 }
   to { box-shadow:0 0 0 18px #ffdb7a00,0 0 32px #ffbc4200 }
 }
+
+.chip-stream .payout-label {
+  padding:4px 7px; white-space:nowrap; border-radius:10px; color:#ffe8a9; background:#09221ef2;
+  border:1px solid #d9ad5e; animation:payout-drift .9s var(--lag) both;
+}
+@keyframes payout-drift {
+  0% { opacity:0; transform:translate(-50%,0) }
+  28%,78% { opacity:1 }
+  100% { opacity:0; transform:translate(calc(var(--tx) * .86 - 50%),calc(var(--ty) * .85 - 22px)) }
+}
+.pot-awards { margin-bottom:12px; }
+.pot-awards > div { display:grid; grid-template-columns:56px 1fr auto; align-items:center; gap:8px; padding:5px 0; }
+.pot-awards strong,.own-payout { color:#88e0c0; font-variant-numeric:tabular-nums; }
+.river-comeback[data-tier=long] { box-shadow:0 0 26px 7px #fb9e367a; }
+.river-comeback:is([data-tier=one],[data-tier=rare]) {
+  color:white; background:linear-gradient(105deg,#83231e,#ce562c,#791524);
+  border-color:#ffdb85; box-shadow:0 0 25px #ff9741;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .river-comeback[data-tier=one]::before,.river-comeback[data-tier=one]::after {
+    content:''; position:absolute; inset:-4px; border:2px solid #ffdb85;
+    border-radius:inherit; animation:river-ripple .85s ease-out 2 both;
+  }
+  .river-comeback[data-tier=one]::after { animation-delay:.17s; }
+}
+@keyframes river-ripple { from { opacity:1 } to { opacity:0; scale:1.3 1.8 } }
+.motion-layer:has(.payout) { z-index:6; }

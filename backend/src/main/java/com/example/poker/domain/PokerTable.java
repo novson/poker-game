@@ -64,8 +64,16 @@ public final class PokerTable {
 
     // Only public events from the most recently completed hand go to seated participants.
     public record HandEvent(String street, String text, int pot) {}
-    public record HandReview(long handNumber, List<HandEvent> events, int pot, String result) {
-        public HandReview { events = List.copyOf(events); }
+    // Pool 0 is the main pot. A return of unmatched chips is not a contested win.
+    public record PotAward(int pool, UUID playerId, String nickname, int amount, boolean refund) {}
+
+    public record HandReview(long handNumber, List<HandEvent> events, int pot, String result,
+                             Integer runoutFrom, List<UUID> contenders, List<PotAward> awards) {
+        public HandReview {
+            events = List.copyOf(events);
+            contenders = contenders == null ? List.of() : List.copyOf(contenders);
+            awards = awards == null ? List.of() : List.copyOf(awards);
+        }
     }
     private final List<HandEvent> handEvents = new ArrayList<>();
     private final Set<UUID> reviewParticipants = new HashSet<>();
@@ -774,11 +782,12 @@ public final class PokerTable {
         currentBet = 0;
         minRaise = bigBlind;
         if (phase == GamePhase.RIVER) {
-            showdown();
+            showdown(null);
             return;
         }
+        int previousBoardSize = communityCards.size();
         dealNextStreet();
-        if (activePlayers().size() < 2) runOutBoard();
+        if (activePlayers().size() < 2) runOutBoard(previousBoardSize);
         else setCurrentTurnSeat(nextActionSeat(dealerSeat));
     }
 
@@ -809,12 +818,12 @@ public final class PokerTable {
         recordEvent(String.join(" ", communityCards.stream().map(Card::toString).toList()));
     }
 
-    private void runOutBoard() {
+    private void runOutBoard(int previousBoardSize) {
         while (phase != GamePhase.RIVER) dealNextStreet();
-        showdown();
+        showdown(previousBoardSize);
     }
 
-    private void showdown() {
+    private void showdown(Integer runoutFrom) {
         // 真摊牌比过牌了，按规矩亮出还在局里的玩家的底牌
         comparedShowdown = true;
         List<PlayerState> contenders = contenders();
@@ -824,6 +833,7 @@ public final class PokerTable {
         List<Integer> levels = players.stream().map(PlayerState::handBet).filter(value -> value > 0)
                 .distinct().sorted().toList();
         List<String> results = new ArrayList<>();
+        List<PotAward> awards = new ArrayList<>();
         int previous = 0;
         int potIndex = 0;
         for (int level : levels) {
@@ -832,11 +842,14 @@ public final class PokerTable {
             List<PlayerState> eligible = contributors.stream().filter(this::isContender).toList();
             if (eligible.isEmpty()) {
                 int refund = level - previous;
-                contributors.forEach(player -> player.win(refund));
+                for (PlayerState player : contributors) {
+                    player.win(refund);
+                    awards.add(new PotAward(potIndex, player.id(), player.nickname(), refund, true));
+                }
             } else {
                 HandValue best = eligible.stream().map(values::get).max(HandValue::compareTo).orElseThrow();
                 List<PlayerState> winners = eligible.stream().filter(player -> values.get(player).compareTo(best) == 0).toList();
-                awardPot(winners, amount);
+                awardPot(winners, amount, potIndex, contributors.size() == 1, awards);
                 winners.forEach(player -> {
                     showdownWinnerIds.add(player.id());
                     showdownBestCards.computeIfAbsent(player.id(), ignored -> bestFive(player));
@@ -854,7 +867,7 @@ public final class PokerTable {
             previous = level;
         }
         message = String.join("；", results);
-        finishHand();
+        finishHand(runoutFrom, contenders.stream().map(PlayerState::id).toList(), awards);
     }
 
     private HandValue evaluate(PlayerState player) {
@@ -869,13 +882,17 @@ public final class PokerTable {
         return HandEvaluator.bestFive(seven);
     }
 
-    private void awardPot(List<PlayerState> winners, int amount) {
+    private void awardPot(List<PlayerState> winners, int amount, int pool, boolean refund, List<PotAward> awards) {
         List<PlayerState> ordered = winners.stream().sorted(Comparator.comparingInt(player ->
                 Math.floorMod(player.seat() - dealerSeat - 1, maxPlayers))).toList();
         int share = amount / ordered.size();
         int remainder = amount % ordered.size();
-        for (int index = 0; index < ordered.size(); index++)
-            ordered.get(index).win(share + (index < remainder ? 1 : 0));
+        for (int index = 0; index < ordered.size(); index++) {
+            PlayerState recipient = ordered.get(index);
+            int paid = share + (index < remainder ? 1 : 0);
+            recipient.win(paid);
+            awards.add(new PotAward(pool, recipient.id(), recipient.nickname(), paid, refund));
+        }
     }
 
     private void awardUncontested(PlayerState winner) {
@@ -891,14 +908,14 @@ public final class PokerTable {
         }
         // 唯一赢下主池（这里就是全部底池）的玩家拿一个鱿鱼标记
         grantSquidMarker(winner);
-        finishHand();
+        finishHand(null, List.of(), List.of(new PotAward(0, winner.id(), winner.nickname(), pot, false)));
     }
 
-    private void finishHand() {
+    private void finishHand(Integer runoutFrom, List<UUID> contenders, List<PotAward> awards) {
         reviewParticipants.clear();
         players.stream().filter(player -> player.holeCards().size() == 2)
                 .forEach(player -> reviewParticipants.add(player.id()));
-        lastHand = new HandReview(handNumber, handEvents, pot, message);
+        lastHand = new HandReview(handNumber, handEvents, pot, message, runoutFrom, contenders, awards);
         handEvents.clear();
         phase = GamePhase.SHOWDOWN;
         setCurrentTurnSeat(-1);

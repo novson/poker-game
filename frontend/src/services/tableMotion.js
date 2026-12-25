@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { currentAwards, poolName } from './payout'
 import { collectBetFlights } from './tableEffects'
 
 // Snapshot only public transitions. No replay on initial load or a restored connection.
@@ -27,9 +28,21 @@ function center(node) {
 
 export function useTableMotion(props, stage) {
   const trails = ref([])
+  const focusedPool = ref(null)
+  const timers = new Set()
+  function focusAfter(delay, pool) {
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      focusedPool.value = pool
+    }, delay)
+    timers.add(timer)
+  }
   const running = new Set()
   let serial = 0
   function reset() {
+    timers.forEach(clearTimeout)
+    timers.clear()
+    focusedPool.value = null
     running.forEach(animation => animation.cancel())
     running.clear()
     trails.value = []
@@ -53,9 +66,9 @@ export function useTableMotion(props, stage) {
       { transform: rest }
     ], duration, delay)
   }
-  function trail(layer, from, to, amount, delay) {
+  function trail(layer, from, to, amount, delay, label = '') {
     const origin = center(layer)
-    trails.value.push({ id: ++serial, amount, style: {
+    trails.value.push({ id: ++serial, amount, label, style: {
       left: 'calc(50% + ' + (from.x - origin.x) + 'px)',
       top: 'calc(50% + ' + (from.y - origin.y) + 'px)',
       '--tx': (to.x - from.x) + 'px', '--ty': (to.y - from.y) + 'px', '--lag': delay + 'ms'
@@ -73,7 +86,8 @@ export function useTableMotion(props, stage) {
     if (!root) return
     const fresh = now.hand !== prev.hand
     if (fresh) reset()
-    const ended = now.phase === 'SHOWDOWN' && prev.phase !== 'SHOWDOWN'
+    const ended = !fresh && now.phase === 'SHOWDOWN' && prev.phase !== 'SHOWDOWN'
+    const awards = ended ? currentAwards(props.table) : []
     const previousDealer = fresh && prev.players.find(p => p.dealer)
     const originSeat = previousDealer && root.querySelector('[data-avatar="' + previousDealer.id + '"]')?.closest('.player-chip')
     const previous = new Map(prev.players.map(p => [p.id, p]))
@@ -88,6 +102,12 @@ export function useTableMotion(props, stage) {
     const skipped = now.board === 5 && first < 5 && !props.riverStep
     const boardDuration = i => props.riverStep ? 340 : [520, 520, 520, 630, 760][i]
     const wait = !skipped && now.board > first ? boardDelay(now.board - 1) + boardDuration(now.board - 1) : 0
+    const pools = [...new Set(awards.filter(a => !a.refund).map(a => a.pool))]
+    if (pools.length > 1) {
+      focusedPool.value = pools[0]
+      for (const index of pools.slice(1)) focusAfter(wait + 410 * index, index)
+      focusAfter(wait + 410 * pools.at(-1) + 1250, null)
+    }
     for (let i = first; i < now.board; i++) {
       if (skipped || (i === 4 && props.riverStep)) continue
       const origin = i < 3 ? { x: hub.x, y: hub.y - 28 } : { x: hub.x + 35, y: hub.y - 8 }
@@ -121,9 +141,15 @@ export function useTableMotion(props, stage) {
       }
       const bet = bets.flights.find(b => b.playerId === p.id)
       if (bet) trail(layer, center(chip), hub, bet.amount, fresh ? 140 : 0)
-      if (ended && p.winner) {
-        const delay = wait + 510
-        trail(layer, hub, center(chip), null, delay)
+      if (!ended) continue
+      const payments = awards.filter(a => a.playerId === p.id)
+      const start = wait + 510
+      for (const award of payments) {
+        trail(layer, hub, center(chip), null, start + award.pool * 410, poolName(award) + ' +' + award.amount)
+      }
+      if (p.winner) {
+        const delay = start + (payments[0]?.pool || 0) * 410
+        if (!awards.length) trail(layer, hub, center(chip), null, delay)
         play(seat.querySelector('.winner-badge'), [{ scale: 0 }, { scale: 1.65 }, { scale: 1 }], 490, delay + 370)
         if (p.markers > (old?.markers || 0)) {
           play(seat.querySelector('.squid-marker-badge'), [{ scale: .4 }, { scale: 1.55 }, { scale: 1 }], 460, delay + 650)
@@ -132,5 +158,5 @@ export function useTableMotion(props, stage) {
     }
   }, { flush: 'post' })
   onBeforeUnmount(reset)
-  return { trails, removeTrail }
+  return { trails, removeTrail, focusedPool }
 }

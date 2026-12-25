@@ -83,3 +83,65 @@ it('does not claim a reversal on a tie, a folded hand or concealed cards', () =>
     expect(comebackWinner(t)).toBeNull()
   }
 })
+
+function allIn(from = 0) {
+  return { ...snapshot(5), lastHand:{ handNumber:1, pot:500, contenders:['a','b'], runoutFrom:from,
+    awards:[{ pool:0, playerId:'a', amount:500 }] } }
+}
+it('plays only exposed contenders and keeps the payouts hidden through the river flip', async () => {
+  live.value = snapshot(0)
+  await nextTick()
+  live.value = allIn()
+  await nextTick()
+  for (const [count, total] of [[0,4000],[3,990],[4,44]]) {
+    const shown = river.display.value
+    expect(shown.communityCards).toHaveLength(count)
+    expect(shown.duel.total).toBe(total)
+    expect(shown.players[1].cards).toEqual(['J♠','T♠'])
+    expect(shown.lastHand).toBeNull()
+    expect(shown.players.every(p => !p.winner)).toBe(true)
+    await vi.advanceTimersByTimeAsync(1050)
+  }
+  await vi.advanceTimersByTimeAsync(300)
+  expect(river.step.value).toBe('face')
+  expect(river.display.value.lastHand).toBeNull()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(river.display.value.duel).toBeUndefined()
+  expect(river.display.value.lastHand.awards[0].amount).toBe(500)
+})
+
+it('starts at the server street and never restarts on updates, skip or the next hand', async () => {
+  live.value = snapshot(0)
+  await nextTick()
+  live.value = allIn(3)
+  await nextTick()
+  expect(river.display.value.duel.total).toBe(990)
+  await vi.advanceTimersByTimeAsync(800)
+  live.value = { ...allIn(3), version:10 }
+  await vi.advanceTimersByTimeAsync(300)
+  expect(river.display.value.duel.total).toBe(44)
+  river.finish()
+  expect(river.display.value.version).toBe(10)
+  live.value = { ...allIn(3), version:11 }
+  await nextTick()
+  expect(river.step.value).toBe('')
+  live.value = { ...snapshot(0),handNumber:2 }
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(river.comeback.value).toBeNull()
+  expect(river.display.value.handNumber).toBe(2)
+})
+
+it('clears an active duel on disconnect and ignores returned chips when finding the main winner', async () => {
+  const t = allIn(4)
+  t.players[1].winner = true
+  t.lastHand.awards.push({ playerId:'b', pool:1, amount:100, refund:true })
+  live.value = t
+  await nextTick()
+  expect(river.display.value.duel.total).toBe(44)
+  online.value = false
+  await nextTick()
+  expect(river.display.value.duel).toBeUndefined()
+  expect(river.display.value.players[1].winner).toBe(false)
+  expect(comebackWinner(t)).toBe('a')
+  expect(t.players[1].winner).toBe(true)
+})

@@ -63,6 +63,7 @@ class PokerTableBettingTest {
         table.act(alice.id(), ActionType.ALL_IN, null);
         table.act(bob.id(), ActionType.ALL_IN, null);
         assertThat(table.pot()).isEqualTo(420);
+        assertThat(table.lastHandFor(alice.id())).isNull();
         table.act(carol.id(), ActionType.CALL, null);
 
         assertThat(table.phase()).isEqualTo(GamePhase.SHOWDOWN);
@@ -70,6 +71,13 @@ class PokerTableBettingTest {
         assertThat(bob.chips()).isEqualTo(400);
         assertThat(carol.chips()).isEqualTo(200);
         assertThat(table.message()).contains("主池 300", "边池 1 400");
+        var review = table.lastHandFor(carol.id());
+        assertThat(review.runoutFrom()).isZero();
+        assertThat(review.contenders()).containsExactlyInAnyOrder(alice.id(), bob.id(), carol.id());
+        assertThat(review.awards()).containsExactly(
+                new PokerTable.PotAward(0, alice.id(), "Alice", 300, false),
+                new PokerTable.PotAward(1, bob.id(), "Bob", 400, false));
+        assertThat(table.lastHandFor(UUID.randomUUID())).isNull();
     }
 
     private static Card card(Rank rank, Suit suit) {

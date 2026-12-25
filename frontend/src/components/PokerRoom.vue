@@ -5,6 +5,10 @@ import TableArt from './TableArt.vue'
 import TableSocial from './TableSocial.vue'
 import { persona } from '../services/social'
 import ChipStack from './ChipStack.vue'
+import RiverChallenge from './RiverChallenge.vue'
+import EquityPanel from './EquityPanel.vue'
+import { reversal } from '../services/equity'
+import { currentAwards, payoutMessage, payoutSummary, poolName } from '../services/payout'
 import ShowdownHands from './ShowdownHands.vue'
 import { compareHands, showdownRows } from '../services/showdown'
 import './social.css'
@@ -36,7 +40,7 @@ const leavePanelOpen = ref(false)
 // 非创建人可以关掉自己眼前的试算面板，但服务端状态不变，刷新后仍会看到
 const settlementDismissed = ref(false)
 const tableStage = ref(null)
-const { trails, removeTrail } = useTableMotion(props, tableStage)
+const { trails, removeTrail, focusedPool } = useTableMotion(props, tableStage)
 const themes = { emerald:'翡翠绿', night:'午夜蓝', noir:'黑金', wine:'酒红' }
 const faces = { classic:'双色', four:'四色', large:'大字', dark:'黑金' }
 const portraits = { initial:'首字', fox:'狐狸', panda:'熊猫', tiger:'老虎', rabbit:'兔子', wolf:'灰狼' }
@@ -55,7 +59,16 @@ function quickRaise(option) {
   raiseTo.value = option.amount
   customRaiseExpanded.value = true
 }
+const reversalBadge = computed(() => reversal(props.table, props.comeback))
+const ownPayout = computed(() => payoutSummary(props.table, me.value))
 const comparisons = computed(() => showdownRows(props.table))
+const challengePlayers = computed(() => props.table.players.filter(p =>
+  props.table.lastHand?.contenders?.includes(p.id)))
+const canChallenge = computed(() => props.table.phase === 'SHOWDOWN' &&
+  props.table.lastHand?.handNumber === props.table.handNumber && comparisons.value.length >= 2 &&
+  challengePlayers.value.length === props.table.lastHand.contenders?.length &&
+  challengePlayers.value.every(p => comparisons.value.some(r => r.id === p.id)) &&
+  challengePlayers.value.some(p => p.id === props.playerId))
 const verdict = computed(() => {
   const rows = comparisons.value
   if (!rows.length || !rows[0].winner) return ''
@@ -288,7 +301,17 @@ const actionClock = computed(() => turnClock(
   props.table.actionTimeSeconds,
   actionNow.value
 ))
-const winningCards = computed(() => winningCardState(props.table))
+const focusedAwards = computed(() => currentAwards(props.table).filter(a => !a.refund && a.pool === focusedPool.value))
+const focusedWinners = computed(() => focusedPool.value == null ? null : new Set(focusedAwards.value.map(a => a.playerId)))
+const potLabel = computed(() => focusedPool.value != null ? poolName({ pool:focusedPool.value })
+  : settledPot.value != null ? '结算底池' : '底池')
+const potAmount = computed(() => focusedPool.value == null ? settledPot.value ?? props.table.pot
+  : focusedAwards.value.reduce((sum,a) => sum+a.amount,0))
+const winningCards = computed(() => {
+  const active = focusedWinners.value
+  return winningCardState(active ? { ...props.table, players:props.table.players.filter(p => active.has(p.id)) } : props.table)
+})
+const statusMessage = computed(() => payoutMessage(props.table, props.playerId))
 const showdownHighlight = computed(() => props.table.phase === 'SHOWDOWN' && winningCards.value.active)
 const quickRaises = computed(() => {
   const options = [
@@ -634,7 +657,17 @@ onBeforeUnmount(() => {
         <strong class="compare-reason">{{ verdict }}</strong>
         <ShowdownHands :rows="comparisons" :viewer="playerId" />
       </template>
-      <p><strong>底池 {{ table.lastHand.pot }}</strong> · {{ table.lastHand.result }}</p>
+      <p v-if="ownPayout" class="own-payout">你本手收回 {{ ownPayout.received }} · 净 {{ ownPayout.net }}<template v-if="table.squid">（不含鱿鱼赔付）</template></p>
+      <p><strong>底池 {{ table.lastHand.pot }}</strong><template v-if="!table.lastHand.awards?.length"> · {{ table.lastHand.result }}</template></p>
+      <div v-if="table.lastHand.awards?.length" class="pot-awards" aria-label="派彩明细">
+        <div v-for="(award, index) in table.lastHand.awards" :key="index">
+          <small>{{ poolName(award) }}</small>
+          <span>{{ award.playerId === playerId ? '你' : award.nickname }}</span>
+          <strong>+{{ award.amount }}</strong>
+        </div>
+      </div>
+      <RiverChallenge v-if="canChallenge" :key="table.handNumber" :players="challengePlayers"
+        :board="table.communityCards" :viewer="playerId" />
       <ol>
         <li v-for="(event, index) in table.lastHand.events" :key="index">
           <small>{{ event.street }}</small><span>{{ event.text }}</span><small>池 {{ event.pot }}</small>
@@ -822,11 +855,11 @@ onBeforeUnmount(() => {
             <button v-if="riverStep" class="river-skip" type="button" @click="emit('skip-river')">
               {{ riverStep === 'runout' ? '全押发牌' : '河牌' }} · 跳过 ›
             </button>
-            <span v-if="comeback" class="river-comeback" role="status">河牌逆转</span>
+            <span v-if="reversalBadge" class="river-comeback" :data-tier="reversalBadge.tier" role="status">{{ reversalBadge.text }}</span>
           </div>
           <div class="board-summary">
             <ChipStack v-if="table.enhancedAnimations" :amount="settledPot ?? table.pot" :blind="table.bigBlind" />
-            <div class="pot" :class="{ collecting: chipFlights.length }">{{ settledPot != null ? '结算底池' : '底池' }} <strong>{{ settledPot ?? table.pot }}</strong></div>
+            <div class="pot" :class="{ collecting: chipFlights.length }">{{ potLabel }} <strong>{{ potAmount }}</strong></div>
             <span v-if="table.myHandCategory && !verdict" class="my-hand" aria-label="我的当前牌型">{{ table.myHandCategory }}</span>
           </div>
           <div v-if="table.pots?.length > 1" class="side-pots">
@@ -840,6 +873,7 @@ onBeforeUnmount(() => {
             <i v-for="n in (t.amount ? 4 : 8)" :key="n"
               :style="{ '--n': n, '--arc': (n % 3 - 1) * 13 + 'px' }"></i>
             <strong v-if="t.amount">+{{ t.amount }}</strong>
+            <strong v-else-if="t.label" class="payout-label">{{ t.label }}</strong>
           </div>
         </div>
         <div v-else class="chip-flight-layer" aria-hidden="true">
@@ -855,6 +889,7 @@ onBeforeUnmount(() => {
           active: seat.player?.currentTurn,
           mine: seat.player?.id === playerId,
           winner: seat.player?.winner,
+          'pool-focus': focusedWinners?.has(seat.player?.id),
           comeback: comeback && seat.player?.id === comeback,
            'all-in': !betweenHands && seat.player?.status === 'ALL_IN',
            folded: seat.player?.status === 'FOLDED'
@@ -928,7 +963,7 @@ onBeforeUnmount(() => {
 
     <section v-if="betweenHands && me" class="bankroll-bar">
       <button v-if="verdict && settledPot != null" class="verdict" type="button" @click="reviewDialog.showModal()">
-        <span>{{ comparisons[0].id === playerId ? '你' : comparisons[0].name }}</span>
+        <span class="verdict-name">{{ comparisons[0].id === playerId ? '你' : comparisons[0].name }}<small v-if="ownPayout">你净 {{ ownPayout.net }}</small></span>
         <strong>{{ verdict }}</strong><small>比牌 ›</small>
       </button>
       <div class="bankroll-summary">
@@ -971,9 +1006,11 @@ onBeforeUnmount(() => {
           <strong>{{ actionClock.seconds || '…' }}</strong><small>{{ actionClock.seconds ? '秒' : '处理中' }}</small>
         </div>
       </div>
-      <div class="status-copy">
+      <EquityPanel v-if="table.duel" :duel="table.duel" :viewer="playerId"
+        :street="riverStep === 'face' ? '转牌' : table.phaseLabel" />
+      <div v-else class="status-copy">
         <span class="status-kicker">{{ myTurn ? 'YOUR ACTION' : betweenHands ? 'TABLE STATUS' : 'LIVE ACTION' }}</span>
-        <p>{{ table.message }}</p>
+        <p>{{ statusMessage }}</p>
         <small v-if="myTurn">轮到你了 · {{ actionClock.seconds }} 秒 · 跟注额 {{ callAmount }}</small>
         <small v-else-if="thinkingAi" class="thinking-status" role="status">{{ thinkingAi.nickname }} 正在思考…</small>
         <small v-else-if="waitingForNextHand">你已入座，本手旁观，下一局开始参与</small>
@@ -1026,7 +1063,7 @@ onBeforeUnmount(() => {
       @send="(id, target) => emit('emote', id, target)" />
     <p class="mvp-note">规则：2–6 人、盲注 {{ table.smallBlind }}/{{ table.bigBlind }}、带入 {{ table.minBuyIn }}–{{ table.maxBuyIn }}；支持补码、回收、全押、边池与断线身份恢复。</p>
 
-    <section v-if="table.privateTable && !betweenHands" class="strategy-panel" :class="{ expanded: strategyExpanded }">
+    <section v-if="table.privateTable && !betweenHands && !table.duel" class="strategy-panel" :class="{ expanded: strategyExpanded }">
       <header>
         <div><p class="eyebrow">{{ levels[table.aiProfile?.level] || '标准' }} AI · {{ styles[table.aiProfile?.style] || '均衡' }}</p><strong>胜率与近似 GTO 参考</strong></div>
         <div class="strategy-head-actions"><span>需要时再查看</span><button type="button" :aria-expanded="strategyExpanded" @click="strategyExpanded = !strategyExpanded">{{ strategyExpanded ? '收起' : '策略' }}</button></div>

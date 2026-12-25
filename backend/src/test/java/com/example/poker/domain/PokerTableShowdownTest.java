@@ -1,6 +1,7 @@
 package com.example.poker.domain;
 
 import com.example.poker.dto.TableViews;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -36,6 +37,46 @@ class PokerTableShowdownTest {
     }
 
     @Test
+    void readsLegacyHandReviewsAndRoundTripsNewAwards() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        String old = """
+                {"handNumber":1,"pot":30,"events":[],"result":"Alice 赢得 30"}
+                """;
+        var legacy = mapper.readValue(old, PokerTable.HandReview.class);
+        assertThat(legacy.contenders()).isEmpty();
+        assertThat(legacy.awards()).isEmpty();
+        assertThat(legacy.runoutFrom()).isNull();
+        var first = table.join("Alice");
+        table.join("Bob");
+        table.start(first.id());
+        table.act(table.currentPlayer().id(), ActionType.ALL_IN, null);
+        table.act(table.currentPlayer().id(), ActionType.CALL, null);
+        var review = table.lastHandFor(first.id());
+        assertThat(mapper.readValue(mapper.writeValueAsBytes(review), PokerTable.HandReview.class)).isEqualTo(review);
+    }
+
+    @Test
+    void tracksTheLastStreetWithBettingWithoutRevealingPendingHands() {
+        for (int size : List.of(3, 4, 5)) {
+            PokerTable game = new PokerTable(UUID.randomUUID(), "测试桌", 2, 1000, 10, 20, Deck::new, clock);
+            var first = game.join("Alice");
+            game.join("Bob");
+            game.start(first.id());
+            game.act(game.currentPlayer().id(), ActionType.CALL, null);
+            while (game.communityCards().size() < size) game.act(game.currentPlayer().id(), ActionType.CHECK, null);
+            var shover = game.currentPlayer();
+            game.act(shover.id(), ActionType.ALL_IN, null);
+            var caller = game.currentPlayer();
+            assertThat(cardsSeenBy(game, shover.id(), caller.id())).containsOnly("??");
+            assertThat(game.lastHandFor(caller.id())).isNull();
+            game.act(caller.id(), ActionType.CALL, null);
+            var review = game.lastHandFor(caller.id());
+            assertThat(review.runoutFrom()).isEqualTo(size == 5 ? null : Integer.valueOf(size));
+            assertThat(review.awards().stream().mapToInt(PokerTable.PotAward::amount).sum()).isEqualTo(review.pot());
+        }
+    }
+
+    @Test
     void hidesTheWinnersCardsWhenEveryoneElseFolds() {
         PlayerState alice = table.join("Alice");
         PlayerState bob = table.join("Bob");
@@ -47,6 +88,8 @@ class PokerTableShowdownTest {
         assertThat(table.showdownWinner(winner.id())).isTrue();
         assertThat(table.revealed(winner.id())).isFalse();
         assertThat(table.comparedShowdown()).isFalse();
+        assertThat(table.lastHandFor(winner.id()).runoutFrom()).isNull();
+        assertThat(table.lastHandFor(winner.id()).contenders()).isEmpty();
 
         // 输了的人看不到赢家的底牌，赢家自己看得见
         assertThat(cardsSeenBy(table, winner.id(), loser.id())).containsOnly("??");

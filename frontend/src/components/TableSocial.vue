@@ -133,8 +133,13 @@ watch(() => publicRound(props.table, props.playerId), (now, prev) => {
     const winner = now.bots.find(p => p.winner)
     const actor = winner || now.bots.find(p => p.status === 'ALL_IN') || bot
     const face = persona(actor)
-    react(actor.id, winner ? (face.kind === 'fox' ? 'cool' : 'laugh') :
-      prev.phase === 'RIVER' ? 'shock' : 'cry', winner ? face.win : face.loss)
+    const respond = () => {
+      if (props.table.handNumber !== now.hand || props.table.phase !== 'SHOWDOWN' || document.hidden) return
+      react(actor.id, winner ? (face.kind === 'fox' ? 'cool' : 'laugh') :
+        prev.phase === 'RIVER' ? 'shock' : 'cry', winner ? face.win : face.loss)
+    }
+    if (props.table.enhancedAnimations) after(1450, respond)
+    else respond()
   } else if (now.hand === prev.hand && prev.myTurn && now.myBet > prev.bet && ++raises === 2) {
     react(bot.id, 'shock', persona(bot).raise)
   } else return

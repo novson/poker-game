@@ -123,6 +123,10 @@ class PokerTableSquidTest {
         table.start(alice.id());
         shoveToShowdown(table);
 
+        assertThat(table.lastHandFor(alice.id()).awards()).hasSize(2).allSatisfy(award -> {
+            assertThat(award.pool()).isZero();
+            assertThat(award.amount()).isEqualTo(table.lastHandFor(alice.id()).pot() / 2);
+        });
         // 两家都是 A-K 加同样的公共牌 → 主池平分，谁都拿不到标记
         assertThat(alice.squidMarkers()).isZero();
         assertThat(bob.squidMarkers()).isZero();
@@ -144,6 +148,9 @@ class PokerTableSquidTest {
         assertThat(alice.squidMarkers()).isEqualTo(1);
         assertThat(bob.squidMarkers()).isZero();
         assertThat(table.squidMarkersRemaining()).isEqualTo(2);
+        assertThat(table.lastHandFor(alice.id()).awards()).containsExactly(
+                new PokerTable.PotAward(0, alice.id(), "Alice", 200, false),
+                new PokerTable.PotAward(1, bob.id(), "Bob", 900, true));
         // 主池 200 归 Alice，边池 900 归 Bob
         assertThat(table.message()).contains("主池 200", "边池 1 900");
     }

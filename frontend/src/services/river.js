@@ -2,6 +2,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { remainingUntil } from './clock'
 
 import { bestHand } from './showdown'
+import { presentation } from './payout'
+import { duelPlayers, equity } from './equity'
 
 function turnScore(board, player) {
   return bestHand([...board.slice(0, 4), ...player.cards])?.value
@@ -10,7 +12,9 @@ function turnScore(board, player) {
 export function comebackWinner(table) {
   if (table.phase !== 'SHOWDOWN' || table.communityCards.length !== 5) return null
   const shown = table.players.filter(p => p.status !== 'FOLDED' && p.cards.length === 2 && !p.cards.includes('??'))
-  const winners = table.players.filter(p => p.winner)
+  const main = table.lastHand?.handNumber === table.handNumber &&
+    table.lastHand?.awards?.filter(a => a.pool === 0 && !a.refund)
+  const winners = table.players.filter(p => main?.length ? main.some(a => a.playerId === p.id) : p.winner)
   if (winners.length !== 1 || !shown.includes(winners[0])) return null
   const score = turnScore(table.communityCards, winners[0])
   return shown.some(p => p !== winners[0] && turnScore(table.communityCards, p) > score) ? winners[0].id : null
@@ -31,6 +35,7 @@ export function useRiver(table, online) {
   const step = ref('')
   const count = ref(0)
   const comeback = ref(null)
+  const duel = ref(null)
   const timers = new Set()
   const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
   let before
@@ -44,6 +49,7 @@ export function useRiver(table, online) {
     step.value = ''
     comeback.value = null
     before = null
+    duel.value = null
   }
   function celebrate() {
     comeback.value = comebackWinner(table.value)
@@ -63,13 +69,34 @@ export function useRiver(table, online) {
       return
     }
     if (now.actionDeadline && remainingUntil(now.actionDeadline) < 5000) return clear()
-    if (step.value || now.communityCards.length !== 5) return
+    if (step.value) {
+      if (duel.value && now.phase !== 'SHOWDOWN') clear()
+      return
+    }
+    if (now.communityCards.length !== 5) return
     if (old.communityCards.length === 5) {
       if (now.phase === 'SHOWDOWN' && old.phase !== 'SHOWDOWN') celebrate()
       return
     }
     before = old
     const first = old.communityCards.length
+    const shown = duelPlayers(now)
+    if (shown && shown.every(p => before.players.some(oldPlayer => oldPlayer.id === p.id))) {
+      // Start where betting closed, even if the previous poll missed a street.
+      const start = Math.max(first, now.lastHand.runoutFrom)
+      function reveal(n) {
+        count.value = n
+        step.value = n === 4 ? 'cover' : 'runout'
+        duel.value = equity(shown, now.communityCards.slice(0,n))
+      }
+      reveal(start)
+      if (start === 0) after(1050, () => reveal(3))
+      const lead = start === 0 ? 2100 : start === 3 ? 1050 : 0
+      if (lead) after(lead, () => reveal(4))
+      after(lead + 1300, () => { step.value = 'face' })
+      after(lead + 1780, finish)
+      return
+    }
     count.value = Math.min(4, first + 1)
     const lead = first === 4 ? 0 : (4 - first) * 240 + 130
     step.value = lead ? 'runout' : 'cover'
@@ -80,16 +107,24 @@ export function useRiver(table, online) {
   })
   const display = computed(() => {
     const now = table.value
-    if (!step.value) return now
+    if (!step.value) return presentation(now)
     const ended = now.phase === 'SHOWDOWN'
     const base = ended ? before : now
     return {
       ...base,
       ...(ended ? {
-        players: before.players.map(p => beforePayout(p, now)), pots: [],
+        players: before.players.map(p => {
+          const prior = beforePayout(p, now)
+          if (!duel.value) return prior
+          if (!duel.value.rows.some(row => row.id === p.id))
+            return p.cards.length ? { ...prior, status:'FOLDED' } : prior
+          return { ...prior, cards:now.players.find(current => current.id === p.id)?.cards ?? prior.cards }
+        }), pots: [],
         pot: now.lastHand?.pot ?? before.pot, actionDeadline: 0, currentBet: 0, lastAiAction: null
       } : {}),
-      phaseLabel: step.value === 'runout' ? '发牌' : '河牌',
+      duel: duel.value,
+      phaseLabel: duel.value && step.value !== 'face' ? ({0:'翻牌前',3:'翻牌',4:'转牌'})[count.value]
+        : step.value === 'runout' ? '发牌' : '河牌',
       message: step.value === 'runout' ? '依次揭晓公共牌' : '河牌揭晓',
       communityCards: now.communityCards.slice(0, step.value === 'face' ? 5 : count.value),
       myHandCategory: null

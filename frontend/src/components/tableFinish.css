@@ -106,3 +106,6 @@
   .room-shell .connection { font-size:0; }
   .room-shell .connection span { margin:0; }
 }
+.room-shell .seat.pool-focus .player-chip { outline:2px solid #ffe58e; box-shadow:0 0 20px #ffd46c9c; }
+.verdict-name small { display:block; font-variant-numeric:tabular-nums; color:#e6eee9; }
+.room-shell .bankroll-bar .verdict strong { flex:0 1 auto; min-width:0; }

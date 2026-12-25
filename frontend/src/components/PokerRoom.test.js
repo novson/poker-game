@@ -508,3 +508,38 @@ it('keeps the deciding pair visible after busting and shows both public hands', 
   expect(root.querySelectorAll('.best-five .playing-card')).toHaveLength(10)
   expect(root.querySelector('.bankroll-actions')).toBeNull()
 })
+
+it('animates split main shares together, then side pots and returns, exactly once', async () => {
+  vi.useFakeTimers()
+  const table = reactive(tableWith([
+    seat('me','Alice',0,{ cards:['Q♦','K♥'], handBet:300 }),
+    seat('bob','Bob',0,{ seat:1, cards:['A♣','A♥'], handBet:100 }),
+    seat('c','Carol',0,{ seat:2, cards:['2♥','4♣'], handBet:400 })
+  ],{ phase:'TURN', enhancedAnimations:true }))
+  mountRoom(table)
+  table.phase = 'SHOWDOWN'
+  table.players[0].winner = table.players[1].winner = true
+  table.lastHand = { handNumber:1, pot:800, events:[], awards:[
+    { pool:0,playerId:'me',amount:150 },{ pool:0,playerId:'bob',amount:150 },
+    { pool:1,playerId:'me',amount:400 },{ pool:2,playerId:'c',amount:100,refund:true }
+  ] }
+  await nextTick()
+  table.players = [...table.players]
+  await nextTick()
+  const flying = [...root.querySelectorAll('.chip-stream.payout')]
+  expect(flying.map(e => e.textContent)).toEqual(['主池 +150','边池 1 +400','主池 +150','退回 +100'])
+  const delay = flying.map(e => parseInt(e.style.getPropertyValue('--lag')))
+  expect(delay[0]).toBe(delay[2])
+  expect(delay[1]).toBeGreaterThan(delay[0])
+  expect(delay[3]).toBeGreaterThan(delay[1])
+  expect(root.querySelector('.own-payout').textContent).toContain('收回 550 · 净 +250')
+  expect(root.querySelectorAll('.pot-awards > div')).toHaveLength(4)
+  expect(root.querySelectorAll('.pool-focus')).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(450)
+  expect(root.querySelectorAll('.pool-focus')).toHaveLength(1)
+  expect(root.querySelector('.pot').textContent).toContain('边池 1 400')
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(root.querySelector('.pool-focus')).toBeNull()
+  expect(root.querySelector('.pot').textContent).toContain('结算底池 800')
+  vi.useRealTimers()
+})
