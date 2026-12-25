@@ -17,7 +17,7 @@ const motionStyle = computed(() => ({ '--card-delay': `${Math.max(0, props.delay
 </script>
 
 <template>
-  <div class="playing-card" :class="[
+  <div class="playing-card" :data-suit="hidden ? null : value.slice(-1)" :class="[
     { hidden, red, small, highlighted, muted },
     motion ? `motion-${motion}` : ''
   ]" :style="motionStyle">

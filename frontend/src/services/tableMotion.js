@@ -74,6 +74,8 @@ export function useTableMotion(props, stage) {
     const fresh = now.hand !== prev.hand
     if (fresh) reset()
     const ended = now.phase === 'SHOWDOWN' && prev.phase !== 'SHOWDOWN'
+    const previousDealer = fresh && prev.players.find(p => p.dealer)
+    const originSeat = previousDealer && root.querySelector('[data-avatar="' + previousDealer.id + '"]')?.closest('.player-chip')
     const previous = new Map(prev.players.map(p => [p.id, p]))
     const order = dealOrder(now.players)
     const pot = root.querySelector('.pot')
@@ -99,6 +101,12 @@ export function useTableMotion(props, stage) {
       const chip = seat.querySelector('.player-chip')
       const cards = seat.querySelectorAll('.hole-cards .playing-card')
       if (fresh) {
+        const button = seat.querySelector('.dealer')
+        if (button && originSeat && previousDealer.id !== p.id) {
+          const from = center(originSeat), to = center(button)
+          play(button, [{ translate: (from.x-to.x)+'px '+(from.y-to.y)+'px', rotate:'-120deg' },
+            { translate:'0 0', rotate:'0deg' }], 460)
+        }
         cards.forEach((card, i) => flip(card, hub, (order.indexOf(p.id) + i * order.length) * 42, 390))
       } else if (p.visible && old && !old.visible) {
         cards.forEach((card, i) => flip(card, null, wait + i * 75, 430))

@@ -482,3 +482,29 @@ describe('table animation mode', () => {
     expect(root.querySelector('.motion-layer')).toBeNull()
   })
 })
+
+it('keeps preview bets local until confirmation and restores device preferences', async () => {
+  localStorage.setItem('poker.quickConfirm', 'preview')
+  localStorage.setItem('poker.theme', 'wine')
+  localStorage.setItem('poker.face', 'invalid')
+  mountRoom(tableWith([seat('me', 'Alice', 1500, { currentTurn: true, streetBet: 10 })],
+    { phase: 'TURN', currentBet: 20, pot: 100 }))
+  expect(root.querySelector('.room-shell').dataset).toMatchObject({ theme: 'wine', face: 'classic' })
+  const quick = root.querySelector('.quick-raises button')
+  const target = Number(quick.querySelector('strong').textContent)
+  quick.click()
+  await nextTick()
+  expect(actions).toEqual([])
+  expect(Number(root.querySelector('.raise-input input').value)).toBe(target)
+  root.querySelector('.custom-raise-confirm').click()
+  expect(actions).toEqual([{ type: 'RAISE', raiseTo: target }])
+})
+
+it('keeps the deciding pair visible after busting and shows both public hands', () => {
+  mountRoom(tableWith([seat('me', 'Alice', 0, { cards:['T♥','2♠'], reserveChips:8000 }),
+    seat('bob','Bob',4000,{ seat:1, cards:['Q♥','Q♦'], winner:true, bestCards:['Q♥','Q♦','3♥','3♣','K♦'] })],
+    { communityCards:['3♥','3♣','K♦','8♦','T♣'], lastHand:{ handNumber:1, pot:4000, events:[] } }))
+  expect(root.querySelector('.verdict').textContent).toContain('对 Q 大于对 10')
+  expect(root.querySelectorAll('.best-five .playing-card')).toHaveLength(10)
+  expect(root.querySelector('.bankroll-actions')).toBeNull()
+})

@@ -1,29 +1,10 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { remainingUntil } from './clock'
 
-// Scores are only used to compare public hands at the turn for a visual cue.
-// The authoritative winner and payouts always come from the server.
-function five(cards) {
-  const ranks = cards.map(c => '23456789TJQKA'.indexOf(c[0]) + 2).sort((a,b) => b-a)
-  const counts = new Map()
-  for (const r of ranks) counts.set(r, (counts.get(r) || 0) + 1)
-  const groups = [...counts.keys()].sort((a,b) => counts.get(b) - counts.get(a) || b-a)
-  const flush = cards.every(c => c.slice(-1) === cards[0].slice(-1))
-  const high = counts.size === 5 && ranks[0] - ranks[4] === 4 ? ranks[0]
-    : ranks.join() === '14,5,4,3,2' ? 5 : 0
-  const n = counts.get(groups[0])
-  const m = counts.get(groups[1])
-  const category = flush && high ? 8 : n === 4 ? 7 : n === 3 && m === 2 ? 6 :
-    flush ? 5 : high ? 4 : n === 3 ? 3 : n === 2 && m === 2 ? 2 : n === 2 ? 1 : 0
-  const kickers = high ? [high] : groups
-  let score = category
-  for (let i = 0; i < 5; i++) score = score * 15 + (kickers[i] || 0)
-  return score
-}
+import { bestHand } from './showdown'
 
 function turnScore(board, player) {
-  const six = board.slice(0, 4).concat(player.cards)
-  return Math.max(...six.map((_, i) => five(six.filter((_, j) => i !== j))))
+  return bestHand([...board.slice(0, 4), ...player.cards])?.value
 }
 
 export function comebackWinner(table) {
