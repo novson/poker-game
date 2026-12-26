@@ -10,7 +10,7 @@ export function soloWaitingSeat(table, playerId) {
 }
 
 export function canStart(table) {
-  if (squidPenaltyPending(table)) return false
+  if (table.tournament?.champion || squidPenaltyPending(table)) return false
   return ['WAITING', 'SHOWDOWN'].includes(table.phase) && table.players.filter(player =>
     !player.leaving && ((player.chips || 0) > 0 || (player.ai
       && (player.reserveChips || 0) >= (table.minBuyIn || 1)))).length >= 2
@@ -85,7 +85,7 @@ export function quickRaiseTo(table, player, fraction) {
  * AI 会自己补码、已预约离桌的人不算，备用筹码不足最低买入的等了也补不进来。
  */
 export function playersNeedingTopUp(table) {
-  if (!table?.players) return []
+  if (!table?.players || table.tournament) return []
   const minimumStack = Number(table.minBuyIn) || 0
   return table.players.filter(player => !player.ai && !player.leaving
     && (player.chips || 0) <= 0 && (player.reserveChips || 0) >= minimumStack)
@@ -124,7 +124,7 @@ export function squidPenaltyPaidBy(table, player) {
  * - 其它情况（打输了、筹码不够下一局）→ 弹
  */
 export function shouldAutoOpenTopUp(table, player) {
-  if (!player) return false
+  if (!player || table?.tournament) return false
   const chips = Number(player.chips) || 0
   const minimum = Number(table?.minBuyIn) || 0
   if (chips >= minimum) return false
@@ -165,7 +165,7 @@ export function showdownHoldRemaining(table, now = Date.now()) {
 export function canAutoStartNextHand(table, player, now = Date.now()) {
   if (!table?.privateTable || table.phase !== 'SHOWDOWN' || !player || player.leaving || player.timedOut) return false
   if (showdownHoldRemaining(table, now) > 0) return false
-  if ((player.chips || 0) < (table.minBuyIn || 0)) return false
+  if (!table.tournament && (player.chips || 0) < (table.minBuyIn || 0)) return false
   return canStart(table)
 }
 

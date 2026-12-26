@@ -23,3 +23,16 @@ export function seatsFromViewer(players, maxPlayers, viewerId) {
     }
   })
 }
+
+// Clockwise from the viewer. The side seats leave a clear lane for all five cards.
+const fullRing = {
+  7: [[50,86],[13,70],[13,30],[36,12],[64,12],[87,30],[87,70]],
+  8: [[50,86],[13,74],[11,50],[13,26],[50,12],[87,26],[89,50],[87,74]],
+  9: [[50,86],[13,74],[11,50],[13,26],[36,12],[64,12],[87,26],[89,50],[87,74]]
+}
+
+export function ringPosition(count, position) {
+  const point = fullRing[count]?.[position]
+  if (!point) return
+  return { '--sx': point[0] + '%', '--sy': point[1] + '%' }
+}

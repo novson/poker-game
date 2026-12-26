@@ -31,7 +31,7 @@ public class TableController {
     public TableViews.SessionView create(@Valid @RequestBody Requests.CreateTable request) {
         return service.create(request.tableName(), request.nickname(), request.accountId(), request.accountToken(),
                 request.maxPlayers(), request.privateTable(), request.aiPlayers(), request.buyIn(),
-                request.squidGame(), request.squidMarkerCount(), request.squidPenaltyBigBlinds(), request.aiProfile(), !Boolean.FALSE.equals(request.enhancedAnimations()));
+                request.squidGame(), request.squidMarkerCount(), request.squidPenaltyBigBlinds(), request.aiProfile(), !Boolean.FALSE.equals(request.enhancedAnimations()), request.tournament());
     }
 
     @PostMapping("/{tableId}/join")

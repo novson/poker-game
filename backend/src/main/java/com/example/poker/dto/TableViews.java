@@ -6,6 +6,8 @@ import com.example.poker.domain.GamePhase;
 import com.example.poker.domain.HandEvaluator;
 import com.example.poker.domain.PlayerState;
 import com.example.poker.domain.PokerTable;
+import com.example.poker.domain.Tournament;
+import com.example.poker.domain.TableForm;
 import com.example.poker.domain.SettlementCalculator;
 
 import java.time.Instant;
@@ -41,7 +43,7 @@ public final class TableViews {
                              boolean winner, List<String> bestCards, List<String> cards,
                              boolean leaving, boolean timedOut,
                              int squidMarkers, boolean squidId, int squidDebt,
-                             int buyIn, Integer walletChips, Integer goldChips) {}
+                             int buyIn, Integer walletChips, Integer goldChips, TableForm.Stats form) {}
 
     /** 鱿鱼游戏状态：桌上还剩多少标记、赔付欠了多少。 */
     public record SquidView(boolean enabled, int markerTotal, int markersRemaining, int penaltyBigBlinds,
@@ -87,7 +89,7 @@ public final class TableViews {
                             long showdownHoldUntil, boolean canShowCards, boolean isOwner,
                             boolean settlementOpen, boolean canSettle, SettlementView settlement,
                             SquidView squid, PokerTable.AiAction lastAiAction, PokerTable.HandReview lastHand, AiProfile aiProfile,
-                            String myHandCategory, boolean enhancedAnimations,
+                            String myHandCategory, boolean enhancedAnimations, Tournament.View tournament,
                             // 服务端当前时刻（epoch ms）。客户端用它校准自己的时钟，
                             // 否则客户端时钟不准时行动倒计时与结果保留窗口都会算错。
                             long serverTime) {
@@ -115,7 +117,7 @@ public final class TableViews {
                         : player.holeCards().stream().map(card -> "??").toList();
                 return new PlayerView(player.id(), player.nickname(), player.seat(), player.chips(),
                         player.reserveChips(), player.totalChips(),
-                        player.streetBet(), player.handBet(), player.status().name(),
+                        player.streetBet(), player.handBet() + player.ante(), player.status().name(),
                         player.ai(), player.ai() ? table.aiProfile().forSeat(player.seat()).style() : null,
                         player.seat() == table.dealerSeat(), player.seat() == table.currentTurnSeat(),
                         player.raiseAllowed(), table.showdownWinner(player.id()),
@@ -123,8 +125,9 @@ public final class TableViews {
                         player.leaving(), player.timedOut(),
                         player.squidMarkers(), table.squidId(player.id()), table.squidDebt(player.id()),
                         player.totalBuyIn(),
-                        betweenHands && player.id().equals(viewerId) ? player.walletChips() : null,
-                        betweenHands && player.id().equals(viewerId) ? player.goldChips() : null);
+                        betweenHands && !table.isTournament() && player.id().equals(viewerId) ? player.walletChips() : null,
+                        betweenHands && !table.isTournament() && player.id().equals(viewerId) ? player.goldChips() : null,
+                        player.form().stats());
             }).toList();
             return new TableView(table.id(), table.name(), table.maxPlayers(), table.privateTable(),
                     table.totalChips(), table.minBuyIn(), table.defaultBuyIn(), table.maxBuyIn(),
@@ -139,7 +142,7 @@ public final class TableViews {
                     table.settlementOpen() ? SettlementView.from(table.settlementPlan()) : null,
                     squidView(table), table.lastAiAction(), table.lastHandFor(viewerId),
                     table.privateTable() ? table.aiProfile() : null,
-                    viewerCategory(table, viewerId), table.enhancedAnimations(), System.currentTimeMillis());
+                    viewerCategory(table, viewerId), table.enhancedAnimations(), table.tournamentView(), System.currentTimeMillis());
         }
 
         private static SquidView squidView(PokerTable table) {

@@ -58,3 +58,11 @@ it('lets the viewer try each unknown river once, including the actual river, wit
   expect(riverOptions([players[0],{ ...players[1], cards:['??','??'] }],turn,'aa')).toEqual([])
   expect(turn[3]).toBe('T♦')
 })
+
+it('supports a nine-way all-in using only the 30 remaining river cards', () => {
+  const nine = [...'23456789T'].map(id => ({ id, cards: [id+'♥',id+'♣'] }))
+  const result = equity(nine, ['A♠','K♠','Q♠','J♠'])
+  expect(result.total).toBe(30)
+  expect(result.rows).toHaveLength(9)
+  expect(result.rows.reduce((sum,row) => sum+row.percent,0)).toBeCloseTo(100)
+})

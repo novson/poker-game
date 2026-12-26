@@ -153,3 +153,16 @@
 @media (max-width:700px) {
   .squid-round-info { display:block; font-size:11px; color:var(--ink-2); }
 }
+.social-panel small { display:block; color:#c6dccf; padding:4px 0 8px; font-size:11px; }
+.gift-flight.fireworks i { width:4px; height:15px; --spread:64px; box-shadow:0 0 7px #ffdfa1; }
+.gift-flight.fireworks i:nth-child(odd) { --particle:#ff8375; }
+.gift-flight.freeze i { --particle:#acecff; border-radius:2px; }
+.gift-flight.cloud i { --particle:#73c3f6; height:10px; }
+.gift-flight.mirror i { --particle:#ceaaff; }
+@media(prefers-reduced-motion:no-preference) {
+  .seat-reaction .fireworks { animation:sparkle .65s ease-out 2; }
+  .seat-reaction .freeze { filter:drop-shadow(0 0 9px #8fe7ff); }
+  .seat-reaction .rod { animation:reel .46s ease-in-out alternate 2; transform-origin:10% 95%; }
+}
+@keyframes sparkle { from { transform:scale(.5) } to { transform:rotate(50deg) scale(1.65); opacity:.3 } }
+@keyframes reel { to { transform:rotate(-27deg) } }

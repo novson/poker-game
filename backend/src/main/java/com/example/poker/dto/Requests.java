@@ -33,9 +33,9 @@ public final class Requests {
             @NotBlank @Size(max = 16) String nickname,
             UUID accountId,
             UUID accountToken,
-            @Min(2) @Max(6) Integer maxPlayers,
+            @Min(2) @Max(9) Integer maxPlayers,
             Boolean privateTable,
-            @Min(0) @Max(5) Integer aiPlayers,
+            @Min(0) @Max(8) Integer aiPlayers,
             /** 房主的本场比赛带入（语义同 JoinTable.buyIn），不是上桌金额。 */
             @Min(1) @Max(10_000_000) Integer buyIn,
             /** 是否开启鱿鱼游戏。 */
@@ -43,7 +43,8 @@ public final class Requests {
             /** 一轮里桌上总共发多少个鱿鱼标记（2–60）。 */
             @Min(2) @Max(60) Integer squidMarkerCount,
             /** 鱿鱼赔付：给每个有标记的玩家赔多少个 BB（1–100）。 */
-            @Min(1) @Max(100) Integer squidPenaltyBigBlinds, AiProfile aiProfile, Boolean enhancedAnimations) {}
+            @Min(1) @Max(100) Integer squidPenaltyBigBlinds, AiProfile aiProfile, Boolean enhancedAnimations,
+            com.example.poker.domain.Tournament.Format tournament) {}
 
     /** buyIn 是「本场比赛带入」（不低于该桌最低带入、不超过账号金币），不是上桌金额；省略则取默认比赛带入。 */
     public record JoinTable(@NotBlank @Size(max = 16) String nickname,
@@ -53,7 +54,7 @@ public final class Requests {
     public record PlayerCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken) {}
     /** 换座：seat 是 0 起的座位号，目标座位必须为空。 */
     public record SeatCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,
-                              @Min(0) @Max(5) int seat) {}
+                              @Min(0) @Max(8) int seat) {}
     public record ChipCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,
                               @Min(1) @Max(10_000_000) int amount) {}
     public record EmoteCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { levels, styles } from '../services/aiProfile'
 import TableArt from './TableArt.vue'
+import Standings from './Standings.vue'
 import TableSocial from './TableSocial.vue'
 import { persona } from '../services/social'
 import ChipStack from './ChipStack.vue'
@@ -22,7 +23,7 @@ import { callAmount as getCallAmount, canAllIn, canAutoStartNextHand, canStart a
   soloWaitingSeat, squidPenaltyPrompt, squidPenaltyPending, topUpWaitPrompt, validRaise } from '../services/rules'
 import { boardMotion, collectBetFlights, turnClock, winningCardState } from '../services/tableEffects'
 import { remainingUntil } from '../services/clock'
-import { seatsFromViewer } from '../services/tableView'
+import { seatsFromViewer, ringPosition } from '../services/tableView'
 import { roomLayout } from '../services/roomLayout'
 
 const props = defineProps({
@@ -37,6 +38,10 @@ const props = defineProps({
 })
 const emit = defineEmits(['skip-river', 'action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
 const leavePanelOpen = ref(false)
+const standings = ref(null)
+const tournament = computed(() => props.table.tournament)
+const place = computed(() => tournament.value?.places[props.playerId])
+const ring = computed(() => props.table.maxPlayers > 6)
 // 非创建人可以关掉自己眼前的试算面板，但服务端状态不变，刷新后仍会看到
 const settlementDismissed = ref(false)
 const tableStage = ref(null)
@@ -98,6 +103,12 @@ const soundPanelOpen = ref(false)
 const social = ref(null)
 const muted = ref(localStorage.getItem('poker.social.muted') === 'true')
 const reactions = ref(new Map())
+const ringSpeech = computed(() => {
+  if (!ring.value || props.riverStep) return ''
+  const recent = [...reactions.value].filter(([, r]) => r.text).sort((a, b) => b[1].key - a[1].key)[0]
+  const actor = recent && props.table.players.find(p => p.id === recent[0])
+  return actor ? actor.nickname + ' · ' + recent[1].text : ''
+})
 watch(() => props.connected, online => { if (!online) reactions.value.clear() })
 function onReaction(id, reaction, key) {
   if (reaction) reactions.value.set(id, reaction)
@@ -633,7 +644,7 @@ onBeforeUnmount(() => {
     'has-turn-controls': myTurn,
     'active-hand': !betweenHands,
     'between-hands': betweenHands,
-    'can-start': canStart,
+    'can-start': startButtonVisible || canShowCards,
     'chip-manager-open': betweenHands && chipManagerOpen,
     'strategy-open': !betweenHands && strategyExpanded,
     'custom-raise-open': myTurn && customRaiseExpanded
@@ -684,10 +695,11 @@ onBeforeUnmount(() => {
         <h1>{{ table.name }}</h1>
       </div>
       <div class="room-tools">
+        <button v-if="!tournament" class="form-open" @click="standings.open()" aria-label="本桌战绩与称号">♛</button>
         <div class="connection" :class="{ online: connected }">
           <span></span>{{ connected ? '实时在线' : '正在重连' }}
         </div>
-        <button v-if="canSettle" class="settlement-toggle" type="button" :class="{ active: settlementVisible }"
+        <button v-if="canSettle" class="settlement-toggle" aria-label="本局试算" type="button" :class="{ active: settlementVisible }"
           :aria-expanded="Boolean(settlement)" :disabled="busy" title="本局试算：计算所有人的盈亏与最快转账方案"
           @click="emit('settle', !settlement)"><span aria-hidden="true">¥</span><b>本局试算</b></button>
         <button class="sound-settings-button" type="button" :class="{ active: musicEnabled || voiceEnabled || effectsEnabled }"
@@ -695,11 +707,13 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <Standings ref="standings" :table="table" :viewer="playerId" />
     <section v-if="leavePanelOpen" class="leave-panel" aria-label="离桌选项">
       <header><strong>离开牌桌</strong><button type="button" aria-label="关闭离桌选项" @click="leavePanelOpen = false">×</button></header>
-      <p>{{ betweenHands ? '结算离桌后可加入其他牌桌，筹码与战绩会保留。' : '本手结束后结算离桌，不影响本手下注和获胜资格。等待期间仍可行动。' }}</p>
+      <p v-if="tournament">退出后本场比赛结束，账号金币不变。暂离可保留座位，行动倒计时仍会继续。</p>
+      <p v-else>{{ betweenHands ? '结算离桌后可加入其他牌桌，筹码与战绩会保留。' : '本手结束后结算离桌，不影响本手下注和获胜资格。等待期间仍可行动。' }}</p>
       <button class="gold" :disabled="busy || !connected || me?.leaving" @click="leavePanelOpen = false; clearAutoTimer(); emit('settle-leave')">
-        {{ me?.leaving ? '已预约本手结束后离桌' : betweenHands ? '结算离桌' : '本手结束后离桌' }}
+        {{ me?.leaving ? '已预约本手结束后离桌' : tournament && betweenHands ? '退出锦标赛' : betweenHands ? '结算离桌' : '本手结束后离桌' }}
       </button>
       <button class="ghost-button" @click="emit('leave')">暂离并保留座位</button>
     </section>
@@ -831,7 +845,7 @@ onBeforeUnmount(() => {
     </section>
 
     <section ref="tableStage" class="table-stage">
-      <div class="table-scene" :style="{ zoom: sceneZoom, width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
+      <div class="table-scene" :class="{ ring }" :style="{ zoom: sceneZoom, width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
       <div class="poker-table" :class="{ enhanced: table.enhancedAnimations, 'short-table': sceneLayout.tableHeight < 370,
         'major-pot': (settledPot ?? table.pot) >= 20 * table.bigBlind, 'river-focus': riverStep && riverStep !== 'runout' }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
         <div class="felt-copy">
@@ -840,6 +854,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="board">
           <div class="community-cards">
+            <span v-if="ringSpeech" role="status" class="ring-speech">{{ ringSpeech }}</span>
             <PlayingCard v-for="(card, index) in table.communityCards"
               :key="`${table.handNumber}-${card}-${index}`"
               :value="card"
@@ -884,8 +899,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-for="seat in seats" :key="seat.actualSeat" class="seat" :class="[`seat-${seat.position}`, {
+        <div v-for="seat in seats" :key="seat.actualSeat" class="seat" :style="ringPosition(table.maxPlayers, seat.position)" :class="[`seat-${seat.position}`, {
           empty: !seat.player,
+          knocked: tournament?.places[seat.player?.id] > 1 && !seat.player?.cards.length,
           active: seat.player?.currentTurn,
           mine: seat.player?.id === playerId,
           winner: seat.player?.winner,
@@ -933,6 +949,7 @@ onBeforeUnmount(() => {
                 :aria-label="`${seat.player.nickname} 正在思考`">AI <i></i><i></i><i></i></span>
               <span v-else-if="!betweenHands && table.lastAiAction?.playerId === seat.player.id"
                 :key="`${table.handNumber}-${table.version}`" class="ai-badge ai-action">{{ table.lastAiAction.label }}</span>
+              <span v-else-if="!seat.player.winner && !seat.player.currentTurn && seat.player.form?.title" class="ai-badge title-badge">{{ seat.player.form.title }}</span>
               <span v-else-if="seat.player.ai && !seat.player.winner" class="ai-badge"
                 :title="levels[table.aiProfile?.level]">{{ styles[seat.player.aiStyle] || 'AI' }}</span>
               <span v-if="seat.player.winner" class="winner-badge" title="本手胜者" aria-label="本手胜者">🏆</span>
@@ -945,7 +962,7 @@ onBeforeUnmount(() => {
                 aria-label="本轮鱿鱼">鱿鱼</span>
               <strong class="player-name">{{ seat.player.nickname }}</strong>
               <span v-if="seat.player.status === 'FOLDED'" class="player-state">已弃牌</span>
-              <small class="player-stack" :title="`比赛备用 ${seat.player.reserveChips} · 累计带入 ${seat.player.buyIn}`"><span aria-hidden="true">◉</span>{{ seat.player.chips }}</small>
+              <small class="player-stack" :title="`比赛备用 ${seat.player.reserveChips} · 累计带入 ${seat.player.buyIn}`"><span aria-hidden="true">◉</span>{{ tournament?.places[seat.player.id] > 1 ? '第 ' + tournament.places[seat.player.id] + ' 名' : seat.player.chips }}</small>
             </div>
             <span v-if="reactions.get(seat.player.id)?.text" class="seat-speech"
               :key="reactions.get(seat.player.id).key" role="status">{{ reactions.get(seat.player.id).text }}</span>
@@ -961,12 +978,15 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <section v-if="betweenHands && me" class="bankroll-bar">
+    <section v-if="betweenHands && me && (!tournament || verdict || place)" class="bankroll-bar">
       <button v-if="verdict && settledPot != null" class="verdict" type="button" @click="reviewDialog.showModal()">
         <span class="verdict-name">{{ comparisons[0].id === playerId ? '你' : comparisons[0].name }}<small v-if="ownPayout">你净 {{ ownPayout.net }}</small></span>
         <strong>{{ verdict }}</strong><small>比牌 ›</small>
       </button>
-      <div class="bankroll-summary">
+      <button v-if="tournament && place" class="race-result" @click="standings.open()">
+        {{ place === 1 ? '♛ 恭喜夺冠！' : '你获得第 ' + place + ' 名' }} · {{ tournament.champion ? '本场战报' : '已淘汰，可继续观赛' }} ›
+      </button>
+      <div v-if="!tournament" class="bankroll-summary">
         <span>桌上 <strong>{{ me.chips }}</strong></span>
         <span>备用 <strong>{{ me.reserveChips }}</strong></span>
         <span>比赛筹码 <strong>{{ me.totalChips }}</strong></span>
@@ -990,8 +1010,8 @@ onBeforeUnmount(() => {
         <small>钱包还有 {{ walletChips }}，追加 {{ rebuyAmount }} 进比赛备用（累计带入 {{ me.buyIn }} → {{ me.buyIn + (canRebuy ? Number(rebuyAmount) : 0) }}），之后用「补码」拿到桌上。</small>
       </div>
       <small v-if="chipManagerOpen">只可在两局之间调整；桌上需保持 {{ table.minBuyIn }}–{{ table.maxBuyIn }}，也可全部回收暂时停手。累计带入 {{ me.buyIn }}，本局试算按它算盈亏。</small>
-      <small v-if="table.privateTable && me.chips < table.minBuyIn" class="top-up-reminder">桌上筹码低于最低带入 {{ table.minBuyIn }}，自动下一局已暂停；补码后会自动恢复。</small>
-      <small v-else-if="table.privateTable && me.timedOut" class="top-up-reminder">上一手已超时，自动下一局已暂停；准备好后请手动开始。</small>
+      <small v-if="!tournament && table.privateTable && me.chips < table.minBuyIn" class="top-up-reminder">桌上筹码低于最低带入 {{ table.minBuyIn }}，自动下一局已暂停；补码后会自动恢复。</small>
+      <small v-else-if="!tournament?.champion && table.privateTable && me.timedOut" class="top-up-reminder">上一手已超时，自动下一局已暂停；准备好后请手动开始。</small>
     </section>
 
     <section class="control-panel" :class="{ 'turn-controls': myTurn, busy }" :aria-busy="busy">
@@ -1012,12 +1032,14 @@ onBeforeUnmount(() => {
         <span class="status-kicker">{{ myTurn ? 'YOUR ACTION' : betweenHands ? 'TABLE STATUS' : 'LIVE ACTION' }}</span>
         <p>{{ statusMessage }}</p>
         <small v-if="myTurn">轮到你了 · {{ actionClock.seconds }} 秒 · 跟注额 {{ callAmount }}</small>
+        <small v-else-if="tournament?.champion">本场已结束 · 点击排名查看精彩牌局</small>
         <small v-else-if="thinkingAi" class="thinking-status" role="status">{{ thinkingAi.nickname }} 正在思考…</small>
         <small v-else-if="waitingForNextHand">你已入座，本手旁观，下一局开始参与</small>
         <small v-else-if="holdSeconds && publicCountdownVisible" class="hand-hold">{{ nextHandCountdown }} 秒后自动开始下一局</small>
         <small v-else-if="holdSeconds" class="hand-hold">本手结果保留中 · {{ holdSeconds }} 秒后可开始下一局</small>
         <small v-else-if="waitingForOwner" class="hand-hold">等待房主开始下一局</small>
         <small v-else-if="soloWaitingSeat(table, playerId)">{{ table.privateTable ? '当前没有 AI 入座，可重新建桌' : '朋友牌桌 · 等待好友加入' }}</small>
+        <small v-else-if="tournament && betweenHands">{{ place ? '观赛中' : '淘汰制 · 不补码' }}</small>
         <small v-else-if="!canStart">{{ betweenHands ? '等待至少两名玩家准备好筹码' : '等待其他玩家行动' }}</small>
         <small v-else>{{ topUpWaiting.length ? `${topUpWaiting.join('、')} 桌上没筹码了，可等 TA 补码后再开始` : '至少两人即可开始下一局' }}</small>
       </div>
@@ -1047,8 +1069,9 @@ onBeforeUnmount(() => {
             @click="act('RAISE')">{{ raiseToIsAllIn ? '全押预览' : '确认加注' }}</button>
         </div>
       </div>
+      <button v-else-if="tournament?.champion" class="gold race-exit" @click="emit('settle-leave')" :disabled="busy || !connected">结束比赛</button>
       <div v-else-if="startButtonVisible" class="next-hand-controls">
-        <button class="gold start-button" :disabled="busy || !connected" @click="startHand">{{ nextHandCountdown ? `${nextHandCountdown} 秒后自动开始下一局` : table.handNumber ? '开始下一局' : '开始第一局' }}</button>
+        <button class="gold start-button" :disabled="busy || !connected" @click="startHand">{{ nextHandCountdown ? `${nextHandCountdown} 秒后自动开始下一局` : place ? '继续观赛' : table.handNumber ? '开始下一局' : tournament ? '开始锦标赛' : '开始第一局' }}</button>
         <button v-if="nextHandCountdown" class="cancel-countdown" type="button" @click="cancelAutoStart">取消倒计时</button>
         <label v-if="table.privateTable" class="auto-next-toggle"><input v-model="autoNext" type="checkbox" @change="toggleAutoNext" /><span>自动下一局</span></label>
       </div>
@@ -1061,9 +1084,9 @@ onBeforeUnmount(() => {
     <TableSocial ref="social" :table="table" :player-id="playerId" :stage="tableStage" :connected="connected"
       :muted="muted" @react="onReaction" @speak="speak" @opened="soundPanelOpen = false; strategyExpanded = false"
       @send="(id, target) => emit('emote', id, target)" />
-    <p class="mvp-note">规则：2–6 人、盲注 {{ table.smallBlind }}/{{ table.bigBlind }}、带入 {{ table.minBuyIn }}–{{ table.maxBuyIn }}；支持补码、回收、全押、边池与断线身份恢复。</p>
+    <p v-if="!tournament" class="mvp-note">规则：2–9 人、盲注 {{ table.smallBlind }}/{{ table.bigBlind }}、带入 {{ table.minBuyIn }}–{{ table.maxBuyIn }}；支持补码、回收、全押、边池与断线身份恢复。</p>
 
-    <section v-if="table.privateTable && !betweenHands && !table.duel" class="strategy-panel" :class="{ expanded: strategyExpanded }">
+    <section v-if="table.privateTable && !tournament && !betweenHands && !table.duel" class="strategy-panel" :class="{ expanded: strategyExpanded }">
       <header>
         <div><p class="eyebrow">{{ levels[table.aiProfile?.level] || '标准' }} AI · {{ styles[table.aiProfile?.style] || '均衡' }}</p><strong>胜率与近似 GTO 参考</strong></div>
         <div class="strategy-head-actions"><span>需要时再查看</span><button type="button" :aria-expanded="strategyExpanded" @click="strategyExpanded = !strategyExpanded">{{ strategyExpanded ? '收起' : '策略' }}</button></div>

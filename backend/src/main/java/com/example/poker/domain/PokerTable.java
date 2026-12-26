@@ -25,8 +25,26 @@ public final class PokerTable {
     private final int minBuyIn;
     private final int startingChips;
     private final int maxBuyIn;
-    private final int smallBlind;
-    private final int bigBlind;
+    private int smallBlind;
+    private int bigBlind;
+    private Tournament tournament;
+    private int previousBigBlindSeat = -1;
+    private int antePot;
+
+    public synchronized void configureTournament(Tournament.Format format) {
+        if (!privateTable || squidGame || !players.isEmpty() || startingChips != format.stack)
+            throw new IllegalStateException("锦标赛必须在专用私人桌入座前设置");
+        tournament = new Tournament(format);
+    }
+
+    public boolean isTournament() { return tournament != null; }
+    public Tournament.View tournamentView() {
+        return isTournament() ? tournament.view(handNumber, players.size()) : null;
+    }
+
+    private void requireCashTable() {
+        if (isTournament()) throw new IllegalStateException("淘汰赛不允许补码、回收或追加带入");
+    }
     private final Instant createdAt = Instant.now();
     private final List<PlayerState> players = new ArrayList<>();
     private final List<Card> communityCards = new ArrayList<>(5);
@@ -59,7 +77,7 @@ public final class PokerTable {
     public boolean aiReady(Instant now) {
         if (!privateTable || turnStartedAt == null) return false;
         var actor = currentPlayer();
-        return actor != null && actor.ai() && !now.isBefore(turnStartedAt.plusMillis(750));
+        return actor != null && actor.ai() && !now.isBefore(turnStartedAt.plusMillis(isTournament() ? 300 : 750));
     }
 
     // Only public events from the most recently completed hand go to seated participants.
@@ -398,7 +416,7 @@ public final class PokerTable {
         int allocated = 0;
         for (int cap : caps) {
             if (players.stream().filter(p -> p.handBet() > cap).count() < 2) break;
-            int throughCap = players.stream().mapToInt(p -> Math.min(p.handBet(), cap)).sum();
+            int throughCap = antePot + players.stream().mapToInt(p -> Math.min(p.handBet(), cap)).sum();
             result.add(throughCap - allocated);
             allocated = throughCap;
         }
@@ -470,6 +488,7 @@ public final class PokerTable {
      * 所以本局试算的基准不会被「输了再买」洗掉。之后再用补码把它拿到桌上。
      */
     public synchronized void rebuy(UUID playerId, int amount) {
+        requireCashTable();
         ensureBetweenHands();
         PlayerState player = requirePlayer(playerId);
         if (amount <= 0) throw new IllegalArgumentException("追加带入金额必须大于 0");
@@ -492,7 +511,7 @@ public final class PokerTable {
     public synchronized int contestablePot(UUID playerId) {
         PlayerState player = requirePlayer(playerId);
         int cap = player.handBet() + player.chips();
-        return players.stream().mapToInt(other -> Math.min(cap, other.handBet())).sum();
+        return antePot + players.stream().mapToInt(other -> Math.min(cap, other.handBet())).sum();
     }
 
     public synchronized int minimumRaiseTo() { return currentBet + minRaise; }
@@ -512,6 +531,7 @@ public final class PokerTable {
     }
 
     public synchronized void topUp(UUID playerId, int amount) {
+        requireCashTable();
         ensureBetweenHands();
         PlayerState player = requirePlayer(playerId);
         int resulting = player.chips() + amount;
@@ -528,6 +548,7 @@ public final class PokerTable {
      * 否则管理员一键改筹码会把正在进行的比赛筹码也改掉。没找到该账号时返回 false。
      */
     public synchronized boolean resetAccountBankroll(UUID accountId, int total) {
+        if (isTournament()) return false;
         if (accountId == null) return false;
         PlayerState player = players.stream()
                 .filter(candidate -> accountId.equals(candidate.accountId()))
@@ -565,7 +586,7 @@ public final class PokerTable {
     }
 
     public boolean canSettle(UUID playerId) {
-        return isOwner(playerId);
+        return !isTournament() && isOwner(playerId);
     }
 
     /** 本局试算只有创建人能开关，打开后所有人在牌桌视图里都能看到。 */
@@ -586,6 +607,7 @@ public final class PokerTable {
     }
 
     public synchronized void cashOut(UUID playerId, int amount) {
+        requireCashTable();
         ensureBetweenHands();
         PlayerState player = requirePlayer(playerId);
         int remaining = player.chips() - amount;
@@ -605,7 +627,11 @@ public final class PokerTable {
         if (squidGame && squidRoundResolved) resetSquidRound();
         // 新一局开始：上一轮的鱿鱼名单作废（新一轮重新发标记）
         if (squidGame) squidIds.clear();
-        autoTopUpAi();
+        if (isTournament()) {
+            if (tournament.finished()) throw new IllegalStateException("锦标赛已经结束");
+            smallBlind = tournament.format().small(handNumber + 1);
+            bigBlind = tournament.format().big(handNumber + 1);
+        } else autoTopUpAi();
         long eligible = players.stream().filter(player -> player.chips() > 0).count();
         if (eligible < 2) throw new IllegalStateException("至少需要两名还有筹码的玩家");
 
@@ -616,6 +642,7 @@ public final class PokerTable {
         deck = deckFactory.get();
         communityCards.clear();
         pot = 0;
+        antePot = 0;
         currentBet = 0;
         minRaise = bigBlind;
         showdownWinnerIds.clear();
@@ -630,7 +657,9 @@ public final class PokerTable {
         handStartingTotals.clear();
         players.forEach(player -> handStartingTotals.put(player.id(), player.totalChips()));
         players.forEach(PlayerState::startHand);
-        dealerSeat = nextActiveSeat(dealerSeat);
+        // On transition to heads-up, avoid giving the same survivor two big blinds.
+        dealerSeat = isTournament() && eligible == 2 && previousBigBlindSeat >= 0
+                ? nextActiveSeat(nextActiveSeat(previousBigBlindSeat)) : nextActiveSeat(dealerSeat);
 
         List<PlayerState> active = activePlayers();
         for (int round = 0; round < 2; round++) {
@@ -641,7 +670,15 @@ public final class PokerTable {
         int bigBlindSeat = nextActiveSeat(smallBlindSeat);
         postBlind(playerAt(smallBlindSeat), smallBlind, "小盲");
         postBlind(playerAt(bigBlindSeat), bigBlind, "大盲");
+        previousBigBlindSeat = bigBlindSeat;
         currentBet = players.stream().mapToInt(PlayerState::streetBet).max().orElse(0);
+        if (isTournament()) {
+            PlayerState blind = playerAt(bigBlindSeat);
+            antePot = blind.postAnte(bigBlind);
+            pot += antePot;
+            if (antePot > 0) recordEvent(blind.nickname() + " 大盲前注 " + antePot);
+            if (activePlayers().size() >= 2) currentBet = bigBlind;
+        }
         activePlayers().forEach(player -> {
             player.setActed(false);
             player.setRaiseAllowed(true);
@@ -671,6 +708,7 @@ public final class PokerTable {
         if (player.status() != PlayerStatus.ACTIVE) throw new IllegalStateException("当前玩家不能行动");
 
         int callAmount = Math.max(0, currentBet - player.streetBet());
+        int priorBet = currentBet;
         int stackBefore = player.chips();
         switch (type) {
             case FOLD -> {
@@ -687,6 +725,7 @@ public final class PokerTable {
             case ALL_IN -> handleAllIn(player);
         }
 
+        if (currentBet > priorBet) player.form().raise();
         if (type != ActionType.FOLD) voluntaryAiReveal = null;
         recordEvent((timedOut ? "超时自动 · " : "") + message);
         // Keep the action visible even if advancing the street replaces the table message.
@@ -774,7 +813,15 @@ public final class PokerTable {
     }
 
     private boolean bettingRoundComplete() {
-        return activePlayers().stream().allMatch(player -> player.acted() && player.streetBet() == currentBet);
+        var active = activePlayers();
+        if (isTournament() && active.size() == 1) {
+            var only = active.get(0);
+            int maxOther = contenders().stream().filter(p -> p != only).mapToInt(PlayerState::streetBet).max().orElse(0);
+            currentBet = maxOther;
+            only.setRaiseAllowed(false);
+            return only.streetBet() >= maxOther;
+        }
+        return active.stream().allMatch(player -> player.acted() && player.streetBet() == currentBet);
     }
 
     private void advanceStreet() {
@@ -838,9 +885,9 @@ public final class PokerTable {
         int potIndex = 0;
         for (int level : levels) {
             List<PlayerState> contributors = players.stream().filter(player -> player.handBet() >= level).toList();
-            int amount = (level - previous) * contributors.size();
+            int amount = (level - previous) * contributors.size() + (previous == 0 ? antePot : 0);
             List<PlayerState> eligible = contributors.stream().filter(this::isContender).toList();
-            if (eligible.isEmpty()) {
+            if (eligible.isEmpty() || (isTournament() && contributors.size() == 1)) {
                 int refund = level - previous;
                 for (PlayerState player : contributors) {
                     player.win(refund);
@@ -901,21 +948,42 @@ public final class PokerTable {
         handResults.put(winner.id(), "WIN");
         // 别人都弃了就替赢家亮牌是不礼貌的：只记获胜，底牌留给 TA 自己决定要不要亮
         comparedShowdown = false;
-        message = winner.nickname() + " 赢得 " + pot + "（其他玩家弃牌）";
+        int refund = 0;
+        if (isTournament()) {
+            int matched = players.stream().filter(p -> p != winner).mapToInt(PlayerState::handBet).max().orElse(0);
+            refund = Math.max(0, winner.handBet() - matched);
+        }
+        int won = pot - refund;
+        message = winner.nickname() + " 赢得 " + won + "（其他玩家弃牌）";
         if (winner.ai() && winner.id().equals(voluntaryAiReveal)) {
             revealedPlayerIds.add(winner.id());
             message += " · 主动亮牌";
         }
         // 唯一赢下主池（这里就是全部底池）的玩家拿一个鱿鱼标记
         grantSquidMarker(winner);
-        finishHand(null, List.of(), List.of(new PotAward(0, winner.id(), winner.nickname(), pot, false)));
+        var awards = new ArrayList<PotAward>();
+        awards.add(new PotAward(0, winner.id(), winner.nickname(), won, false));
+        if (refund > 0) awards.add(new PotAward(1, winner.id(), winner.nickname(), refund, true));
+        finishHand(null, List.of(), awards);
     }
 
     private void finishHand(Integer runoutFrom, List<UUID> contenders, List<PotAward> awards) {
         reviewParticipants.clear();
-        players.stream().filter(player -> player.holeCards().size() == 2)
+        // Eliminated tournament spectators still get the public action log.
+        players.stream().filter(player -> player.holeCards().size() == 2 || (isTournament() && !player.ai()))
                 .forEach(player -> reviewParticipants.add(player.id()));
-        lastHand = new HandReview(handNumber, handEvents, pot, message, runoutFrom, contenders, awards);
+        // The final pot and tournament highlights exclude uncalled chips. Awards still reconcile every chip.
+        int contested = isTournament() ? pot - awards.stream().filter(PotAward::refund)
+                .mapToInt(PotAward::amount).sum() : pot;
+        lastHand = new HandReview(handNumber, handEvents, contested, message, runoutFrom, contenders, awards);
+        for (var p : players) {
+            if (p.holeCards().size() != 2) continue;
+            int collected = awards.stream().filter(a -> !a.refund() && a.playerId().equals(p.id()))
+                    .mapToInt(PotAward::amount).sum();
+            p.form().finish(p.status() == PlayerStatus.FOLDED, p.status() == PlayerStatus.ALL_IN,
+                    collected, handStartingTotals.get(p.id()), p.chips());
+        }
+        if (isTournament()) tournament.finish(players, handStartingTotals, lastHand);
         handEvents.clear();
         phase = GamePhase.SHOWDOWN;
         setCurrentTurnSeat(-1);

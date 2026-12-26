@@ -92,7 +92,7 @@ it('requires fresh data after reconnecting even if a fallback poll succeeded', a
   expect(room().getAttribute('connected')).toBe('true')
 })
 
-async function createAiFromLobby(previous, accept = true) {
+async function createAiFromLobby(previous, accept = true, mode = ".create-mode button:last-child") {
   app.unmount()
   localStorage.clear()
   localStorage.setItem('poker.account', JSON.stringify({ accountId: 'account', accountToken: 'key' }))
@@ -105,7 +105,7 @@ async function createAiFromLobby(previous, accept = true) {
   app = createApp(App)
   app.mount(root)
   await settle()
-  root.querySelector('.create-mode button:last-child').click()
+  root.querySelector(mode).click()
   await settle()
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(accept)
   try {
@@ -147,4 +147,18 @@ it('creates the requested AI seats directly when there is no older seat', async 
   await createAiFromLobby(null)
   expect(api.leave).not.toHaveBeenCalled()
   expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({ privateTable: true, aiPlayers: 5 }))
+})
+
+it('creates a full nine-handed main event with no wallet buy-in or training tips', async () => {
+  await createAiFromLobby(null, true, '.tournament-choice')
+  expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({
+    maxPlayers: 9, aiPlayers: 8, tournament: 'MAIN', buyIn: undefined,
+    privateTable: true, squidGame: false, aiProfile: { level: 'STANDARD', style: 'MIXED' }
+  }))
+  const change = watchTable.mock.calls.at(-1)[1]
+  api.getTable.mockResolvedValue({ ...table, id: 'ai', privateTable: true, tournament: { format: 'MAIN' },
+    phase: 'PRE_FLOP', version: 9, players: [{ id: 'p', currentTurn: true }] })
+  change(9)
+  await settle()
+  expect(api.advice).not.toHaveBeenCalled()
 })

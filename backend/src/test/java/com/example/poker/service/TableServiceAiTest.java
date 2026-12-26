@@ -1,6 +1,9 @@
 package com.example.poker.service;
 
 import com.example.poker.domain.ActionType;
+import com.example.poker.domain.AiProfile;
+import com.example.poker.domain.GamePhase;
+import com.example.poker.domain.Tournament;
 import com.example.poker.dto.TableViews;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -104,5 +107,30 @@ class TableServiceAiTest {
                 privateSession.reconnectToken()).available()).isFalse();
         assertThatThrownBy(() -> service.advice(publicSession.table().id(), publicSession.playerId(),
                 publicSession.reconnectToken())).hasMessageContaining("仅支持私人 AI 牌桌");
+    }
+
+    @Test
+    void nineSeatTurboPlaysToCompletionUsingRealAiTurns() {
+        var service = new TableService(mock(SimpMessagingTemplate.class));
+        var session = service.create("极速赛", "Alice", null, null, 9, true, null, null,
+                false, null, null, new AiProfile(AiProfile.Level.EASY, AiProfile.Style.MIXED),
+                true, Tournament.Format.TURBO);
+        var view = session.table();
+        assertThat(view.players()).hasSize(9);
+        assertThat(view.players()).filteredOn(TableViews.PlayerView::ai).hasSize(8);
+        for (int hand = 0; hand < 150 && view.tournament().champion() == null; hand++) {
+            service.start(view.id(), session.playerId(), session.reconnectToken());
+            view = advanceToHuman(service, session);
+            if (view.phase() != GamePhase.SHOWDOWN) {
+                assertThat(view.players()).filteredOn(TableViews.PlayerView::ai)
+                        .allSatisfy(p -> assertThat(p.cards()).allMatch("??"::equals));
+                service.act(view.id(), session.playerId(), session.reconnectToken(), ActionType.FOLD, null);
+                view = advanceToHuman(service, session);
+            }
+            assertThat(view.phase()).isEqualTo(GamePhase.SHOWDOWN);
+            assertThat(view.lastHand().handNumber()).isEqualTo(hand + 1);
+            assertThat(view.players().stream().mapToInt(TableViews.PlayerView::chips).sum()).isEqualTo(27000);
+        }
+        assertThat(view.tournament().places()).hasSize(9).containsEntry(view.tournament().champion(), 1);
     }
 }

@@ -185,4 +185,35 @@ class SqliteRecoveryTest {
         assertThat(restored.players()).isEqualTo(next.players());
         assertThat(restored.version()).isEqualTo(next.version());
     }
+
+    @Test
+    void restoresTournamentWithoutTouchingAccountOrGivingAdvice() {
+        var accounts = open();
+        var alice = accounts.create("Alice");
+        var first = tables(accounts);
+        var a = first.create("Race", "Alice", alice.accountId(), alice.accountToken(), 2, true, 1, null,
+                false, null, null, null, true, com.example.poker.domain.Tournament.Format.MAIN);
+        var id = a.table().id();
+        var active = first.start(id, a.playerId(), a.reconnectToken());
+        assertThat(active.pot()).isEqualTo(500);
+        assertThat(first.advice(id, a.playerId(), a.reconnectToken()).available()).isFalse();
+        var second = tables(open());
+        var restored = second.accountSeat(alice.accountId(), alice.accountToken()).orElseThrow();
+        assertThat(restored.table()).usingRecursiveComparison().ignoringFields("serverTime").isEqualTo(active);
+        second.act(id, a.playerId(), a.reconnectToken(), ActionType.FOLD, null);
+        var third = tables(open());
+        var result = third.get(id, a.playerId(), a.reconnectToken());
+        assertThat(result.tournament().highlights()).hasSize(1);
+        assertThat(result.tournament().places()).isEmpty();
+        assertThat(result.players().get(0).form().folds()).isOne();
+        assertThat(result.players().get(0).walletChips()).isNull();
+        assertThat(result.players().get(0).chips()).isEqualTo(59900);
+        assertThat(result.players().get(1).chips()).isEqualTo(60100);
+        third.leave(id, a.playerId(), a.reconnectToken());
+        var saved = open();
+        assertThat(tables(saved).adminList()).isEmpty();
+        var profile = saved.profile(alice.accountId(), alice.accountToken());
+        assertThat(profile.chips()).isEqualTo(10000);
+        assertThat(profile.overall().hands()).isZero();
+    }
 }

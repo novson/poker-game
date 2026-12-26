@@ -86,3 +86,25 @@ it.each([{ muted: true }, { connected: false }])('cancels flights and blocks new
   await vi.advanceTimersByTimeAsync(3000)
   expect(react).not.toHaveBeenCalled()
 })
+
+it.each(['mirror', 'shield'])('consumes a %s once, without changing the game', async defense => {
+  table.privateTable = false
+  vm.receive({ ...event, emoteId: 'gift-' + defense })
+  vm.receive({ ...event, emoteId: 'gift-freeze' })
+  await vi.advanceTimersByTimeAsync(1300)
+  const hits = () => react.mock.calls.filter(([, r]) => r?.kind === 'freeze').map(([id]) => id)
+  expect(hits()).toEqual(defense === 'mirror' ? ['me'] : [])
+  vm.receive({ ...event, emoteId: 'gift-freeze' })
+  await vi.advanceTimersByTimeAsync(600)
+  expect(hits().at(-1)).toBe('bot')
+  expect(table.phase).toBe('FLOP')
+})
+
+it('expires a shield at the next deal', async () => {
+  vm.receive({ ...event, emoteId: 'gift-shield' })
+  table.handNumber++
+  await nextTick()
+  vm.receive({ ...event, emoteId: 'gift-cloud' })
+  await vi.advanceTimersByTimeAsync(600)
+  expect(react.mock.calls.some(([id, r]) => id === 'bot' && r?.kind === 'cloud')).toBe(true)
+})

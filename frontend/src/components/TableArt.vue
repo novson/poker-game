@@ -77,6 +77,38 @@ const coats = { fox: '#ed8741', panda: '#fffbec', tiger: '#ffb842', rabbit: '#ff
       <path d="M11 45H53M32 27 26 35 32 41 38 35Z" fill="#ff5d75"/>
       <circle v-for="x in [6,32,58]" :key="x" :cx="x" :cy="x===32?8:16" r="4" fill="#fff491"/>
     </g>
+    <g v-else-if="kind==='freeze'" fill="#a9f3ff">
+      <path d="M6 15 41 5 57 21 54 52 21 59 5 45Z"/><path d="M6 15 22 28 57 21M22 28 21 59" fill="#68b2ee"/>
+      <path d="M32 35l13 10m-13 0 13-12m-7-3v20" stroke="white" stroke-width="4"/>
+    </g>
+    <g v-else-if="kind==='rod'" fill="none">
+      <path d="M7 57Q10 12 44 6" stroke="#f6af55" stroke-width="6"/><path d="M44 6Q56 20 48 39" stroke="#c8f4ff"/>
+      <path d="M26 43Q40 27 58 44 41 64 26 49L16 56 17 38Z" fill="#61d8d7"/><circle cx="48" cy="43" r="2"/>
+    </g>
+    <g v-else-if="kind==='cloud'">
+      <path d="M12 38C-2 35 2 15 16 19 18 1 46 1 47 19 63 15 66 38 49 38Z" fill="#8493bc"/>
+      <path class="accent" d="M31 30 20 48H31L27 61 47 39H36L42 30Z" fill="#ffe563"/>
+    </g>
+    <g v-else-if="kind==='fireworks'">
+      <path v-for="n in 12" :key="n" d="M32 19V6" :transform="'rotate('+n*30+' 32 32)'" :stroke="['#ff846b','#83f5ec','#ffde78'][n%3]" stroke-width="5"/>
+      <path d="M32 14 37 27 50 32 37 37 32 50 27 37 14 32 27 27Z" fill="#ffc957"/>
+    </g>
+    <g v-else-if="kind==='tissue'">
+      <rect x="4" y="27" width="56" height="29" rx="5" fill="#fa94a0"/><path d="M12 35H52M10 46H54" stroke="#ffe5be"/>
+      <path d="M25 31Q22 19 12 11L32 5 39 16 53 13 40 31Z" fill="#fff"/>
+    </g>
+    <g v-else-if="kind==='lens'">
+      <path d="M38 39 55 56" stroke="#ffd06b" stroke-width="10"/><circle cx="26" cy="26" r="21" fill="#a1eaff"/>
+      <path d="M14 24Q15 13 27 13" stroke="white" stroke-width="5" fill="none"/>
+    </g>
+    <g v-else-if="kind==='shield'">
+      <path d="M32 4 56 13V28Q56 47 32 61 8 47 8 28V13Z" fill="#70c6ff"/>
+      <path d="M32 11 49 17V30Q48 42 32 53Z" fill="#4078cd"/><path d="M20 30 29 39 45 21" fill="none" stroke="#fff4a9" stroke-width="5"/>
+    </g>
+    <g v-else-if="kind==='mirror'">
+      <rect x="27" y="39" width="10" height="22" rx="4" fill="#fbc46b"/><ellipse cx="32" cy="24" rx="21" ry="21" fill="#ffd678"/>
+      <circle cx="32" cy="24" r="16" fill="#dfcaff"/><path d="M23 21H39L33 13M39 21 33 29" fill="none" stroke="#6e40ba" stroke-width="4"/>
+    </g>
     <g v-else-if="kind==='cash'" transform="rotate(-20 32 32)">
       <rect x="4" y="20" width="56" height="30" rx="4" fill="#459e75"/>
       <rect x="4" y="14" width="56" height="30" rx="4" fill="#8eeab7"/>

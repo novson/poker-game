@@ -1,6 +1,7 @@
 package com.example.poker.service;
 
 import com.example.poker.domain.ActionType;
+import com.example.poker.domain.TableForm;
 import com.example.poker.domain.AiProfile;
 import com.example.poker.domain.Card;
 import com.example.poker.domain.HandEvaluator;
@@ -34,6 +35,26 @@ public final class PokerAiStrategy {
     }
 
     Decision decide(Context context, AiProfile profile) {
+        return decide(context, profile, null, false);
+    }
+
+    // Adjust frequencies, never the equity calculation. Ignore tiny samples.
+    record Read(double call, double attack) {}
+    static Read read(String bot, TableForm.Stats opponent) {
+        if (opponent == null || opponent.sample() < 4) return new Read(0, 0);
+        double pressure = (opponent.raises() + 0.5 * opponent.shoves()) / opponent.sample() - .3;
+        double folds = (double) opponent.folds() / opponent.sample() - .5;
+        return switch (bot) {
+            case "AI·小河", "AI·星尘" -> new Read(.022 * pressure, .25 * folds);
+            case "AI·阿福" -> new Read(.045 * pressure, -.05 * pressure);
+            case "AI·梅花", "AI·闪电" -> new Read(.012 * pressure, .16 * folds + .06 * pressure);
+            case "AI·红桃" -> new Read(-.02 * pressure, -.07 * pressure);
+            default -> new Read(.035 * pressure, .12 * folds);
+        };
+    }
+
+    Decision decide(Context context, AiProfile profile, TableForm.Stats opponent, boolean tournament) {
+        Read memory = read(context.identity(), opponent);
         int samples = switch (profile.level()) {
             case EASY -> 80;
             case STANDARD -> simulations;
@@ -62,6 +83,8 @@ public final class PokerAiStrategy {
             aggression *= 1.16;
             looseness += 0.04;
         }
+        aggression *= 1 + memory.attack();
+        looseness += memory.call();
         double positionBonus = context.latePosition() ? 0.035 : 0;
         double noise = (random.nextDouble() - 0.5) * switch (profile.level()) {
             case EASY -> 0.28;
@@ -78,6 +101,12 @@ public final class PokerAiStrategy {
                     ? equity >= potOdds : adjustedEquity >= potOdds + 0.035 || equity >= 0.72;
             return new Decision(profitable ? ActionType.ALL_IN : ActionType.FOLD, null, equity);
         }
+
+        // Short stacks can open-shove without making a tiny raise that leaves them committed.
+        if (tournament && context.communityCards().isEmpty() && context.canRaise()
+                && context.stack() <= 10 * context.bigBlind() && context.currentBet() <= context.bigBlind()
+                && adjustedEquity > fairShare + (context.latePosition() ? .04 : .10))
+            return new Decision(ActionType.ALL_IN, null, equity);
 
         boolean premium = equity >= 0.78 || equityEdge >= 0.42;
         boolean strong = equity >= 0.62 || equityEdge >= 0.22;

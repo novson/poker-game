@@ -219,3 +219,15 @@ describe('罚金赔付后的补码提示', () => {
     expect(shouldAutoOpenTopUp(penaltyTable, null)).toBe(false)
   })
 })
+
+it('allows an eliminated viewer to continue watching until a champion is declared', () => {
+  const viewer = { chips: 0, reserveChips: 0 }
+  const table = { phase:'SHOWDOWN', privateTable:true, tournament: { champion:null }, minBuyIn:1,
+    players: [viewer, { chips:3000, ai:true }, { chips:6000, ai:true }] }
+  expect(shouldAutoOpenTopUp(table, viewer)).toBe(false)
+  expect(topUpWaitPrompt(table)).toBeNull()
+  expect(canAutoStartNextHand(table, viewer)).toBe(true)
+  table.tournament.champion = 'bot'
+  expect(canStart(table)).toBe(false)
+  expect(canAutoStartNextHand(table, viewer)).toBe(false)
+})

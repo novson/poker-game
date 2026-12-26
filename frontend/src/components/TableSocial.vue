@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { remainingUntil } from '../services/clock'
 import TableArt from './TableArt.vue'
 import { VOICE_EMOTES, emoteById } from '../services/audio'
-import { botResponse, gifts, persona, publicRound, stickers } from '../services/social'
+import { botResponse, gifts, persona, pranks, publicRound, stickers } from '../services/social'
 
 const props = defineProps({ table: Object, playerId: String, connected: Boolean, muted: Boolean, stage: Object })
 const emit = defineEmits(['send', 'speak', 'opened', 'react'])
@@ -14,6 +14,8 @@ const cooling = ref(false)
 const opponents = computed(() => props.table.players.filter(p => p.id !== props.playerId))
 const flights = ref([])
 const timers = new Set()
+const defenses = new Map()
+watch(() => props.table.handNumber, () => defenses.clear())
 let serial = 0
 let lastBot = -Infinity
 let lastSpeech = -Infinity
@@ -90,7 +92,22 @@ function receive(event) {
   else if (gift) {
     const recipient = props.table.players.find(p => p.id === event.targetPlayerId)
     if (!recipient || recipient.id === from) return
+    const defense = defenses.get(recipient.id)
+    if (defense && pranks.includes(gift.kind)) {
+      defenses.delete(recipient.id)
+      const reflect = defense === 'mirror'
+      fly(from, recipient.id, defense)
+      if (reflect) {
+        const hand = props.table.handNumber
+        after(660, () => { if (props.table.handNumber === hand) fly(recipient.id, from, gift.kind) })
+      }
+      return
+    }
     fly(from, recipient.id, gift.kind)
+    if (['mirror','shield'].includes(gift.kind)) {
+      defenses.set(recipient.id,gift.kind)
+      return
+    }
     if (props.table.privateTable && recipient.ai && from === props.playerId && Date.now() - lastBot > 2200) {
       lastBot = Date.now()
       const response = botResponse(recipient, gift.kind)
@@ -135,8 +152,12 @@ watch(() => publicRound(props.table, props.playerId), (now, prev) => {
     const face = persona(actor)
     const respond = () => {
       if (props.table.handNumber !== now.hand || props.table.phase !== 'SHOWDOWN' || document.hidden) return
+      const memory = props.table.players.find(p => p.id === props.playerId && p.status !== 'OUT')?.form
+      const remark = memory?.sample >= 4 && now.hand % 3 === 0
+        ? memory.shoves >= 3 ? '又是全押高手！' : memory.raises * 2 >= memory.sample ? '你最近加注挺勤呀' :
+          memory.folds * 4 >= memory.sample * 3 ? '这回等到好牌了吗？' : '' : ''
       react(actor.id, winner ? (face.kind === 'fox' ? 'cool' : 'laugh') :
-        prev.phase === 'RIVER' ? 'shock' : 'cry', winner ? face.win : face.loss)
+        prev.phase === 'RIVER' ? 'shock' : 'cry', remark || (winner ? face.win : face.loss))
     }
     if (props.table.enhancedAnimations) after(1450, respond)
     else respond()
@@ -154,6 +175,7 @@ function reset() {
   close()
   timers.forEach(clearTimeout)
   timers.clear()
+  defenses.clear()
   clearTimeout(coffeeTimer)
   flights.value = []
   cooling.value = false
@@ -178,6 +200,7 @@ defineExpose({ open, close, receive })
           <option v-for="p in opponents" :key="p.id" :value="p.id">{{ p.nickname }}</option>
         </select>
       </label>
+      <small v-if="tab === '道具' && opponents.length">护盾或反弹镜可为对方挡住或反弹本手下一次恶作剧。</small>
       <p v-if="!connected">连接恢复后可发送</p>
       <p v-else-if="cooling">稍等一下再发</p>
       <p v-else-if="tab === '道具' && !opponents.length">等朋友入座后再送道具</p>

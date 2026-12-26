@@ -6,6 +6,8 @@ import com.example.poker.domain.GamePhase;
 import com.example.poker.domain.PlayerState;
 import com.example.poker.domain.PlayerStatus;
 import com.example.poker.domain.PokerTable;
+import com.example.poker.domain.Tournament;
+import com.example.poker.domain.TableForm;
 import com.example.poker.domain.TableAccessException;
 import com.example.poker.dto.AccountViews;
 import com.example.poker.dto.TableViews;
@@ -32,7 +34,8 @@ import java.util.function.Function;
 @Service
 public class TableService {
     private static final Logger log = LoggerFactory.getLogger(TableService.class);
-    private static final List<String> AI_NAMES = List.of("AI·小河", "AI·阿福", "AI·梅花", "AI·红桃", "AI·黑桃");
+    private static final List<String> AI_NAMES = List.of("AI·小河", "AI·阿福", "AI·梅花", "AI·红桃", "AI·黑桃",
+            "AI·闪电", "AI·阿岚", "AI·星尘");
     private static final Map<String, String> EMOTES = Map.ofEntries(
             Map.entry("nice-hand", "打得不错"),
             Map.entry("good-luck", "祝你好运"),
@@ -69,7 +72,11 @@ public class TableService {
             Map.entry("gift-coffee", "咖啡"),
             Map.entry("gift-fish", "咸鱼"),
             Map.entry("gift-crown", "皇冠"),
-            Map.entry("gift-cash", "撒钞票")
+            Map.entry("gift-cash", "撒钞票"),
+            Map.entry("gift-freeze", "冰冻"), Map.entry("gift-rod", "钓鱼竿"),
+            Map.entry("gift-cloud", "乌云"), Map.entry("gift-fireworks", "烟花"),
+            Map.entry("gift-tissue", "纸巾"), Map.entry("gift-lens", "放大镜"),
+            Map.entry("gift-shield", "护盾"), Map.entry("gift-mirror", "反弹镜")
     );
     private static final long EMOTE_COOLDOWN_NANOS = 1_200_000_000L;
 
@@ -159,9 +166,21 @@ public class TableService {
                                          Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
                                          Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
                                          AiProfile profile, boolean enhancedAnimations) {
-        int seats = maxPlayers == null ? 6 : maxPlayers;
+        return create(tableName, nickname, accountId, accountToken, maxPlayers, privateTable, aiPlayers, buyIn,
+                squidGame, squidMarkerCount, squidPenaltyBigBlinds, profile, enhancedAnimations, null);
+    }
+
+    public TableViews.SessionView create(String tableName, String nickname, UUID accountId, UUID accountToken,
+                                         Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
+                                         Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
+                                         AiProfile profile, boolean enhancedAnimations, Tournament.Format format) {
+        int seats = maxPlayers == null ? (format == null ? 6 : 9) : maxPlayers;
+        if (seats < 2 || seats > 9) throw new IllegalArgumentException("支持 2 到 9 人桌");
+        if (format != null && (!Boolean.TRUE.equals(privateTable) || Boolean.TRUE.equals(squidGame)))
+            throw new IllegalArgumentException("AI 锦标赛仅限私人桌，不支持鱿鱼游戏");
         boolean isPrivate = Boolean.TRUE.equals(privateTable);
-        int aiCount = aiPlayers == null ? 0 : aiPlayers;
+        int aiCount = format != null ? seats - 1 : aiPlayers == null ? 0 : aiPlayers;
+        if (aiCount < 0) throw new IllegalArgumentException("AI 数量不能为负");
         if (aiCount > 0 && !isPrivate) throw new IllegalArgumentException("AI 选手仅支持私人牌桌");
         if (aiCount >= seats) throw new IllegalArgumentException("至少需要为真人保留一个座位");
 
@@ -176,12 +195,15 @@ public class TableService {
         }
 
         PokerSettings.Values values = settings.values();
-        PokerTable table = new PokerTable(UUID.randomUUID(), tableName.trim(), seats,
+        PokerTable table = format == null ? new PokerTable(UUID.randomUUID(), tableName.trim(), seats,
                 values.totalChips(), values.minBuyIn(), values.defaultBuyIn(), values.maxBuyIn(),
-                values.smallBlind(), values.bigBlind(), isPrivate, squid, markerCount, penaltyBlinds);
+                values.smallBlind(), values.bigBlind(), isPrivate, squid, markerCount, penaltyBlinds)
+                : new PokerTable(UUID.randomUUID(), tableName.trim(), seats, format.stack, 1, format.stack,
+                        format.stack * seats, format.small(1), format.big(1), true, false, 0, 0);
+        if (format != null) table.configureTournament(format);
         table.configureAnimations(enhancedAnimations);
         if (isPrivate) table.configureAi(profile);
-        PlayerState player = seat(table, nickname, accountId, accountToken, buyIn);
+        PlayerState player = seat(table, nickname, accountId, accountToken, format == null ? buyIn : Integer.valueOf(format.stack));
         try {
             for (int index = 0; index < aiCount; index++) table.joinAi(AI_NAMES.get(index));
         } catch (RuntimeException error) {
@@ -253,6 +275,7 @@ public class TableService {
             PlayerState player = table.authenticate(playerId, reconnectToken);
             if (!table.privateTable()) throw new IllegalArgumentException("策略指引仅支持私人 AI 牌桌");
             if (player.ai()) throw new IllegalArgumentException("AI 玩家不需要策略指引");
+            if (table.isTournament()) return unavailableAdvice();
             if (table.phase() == GamePhase.WAITING || table.phase() == GamePhase.SHOWDOWN
                     || player.holeCards().size() != 2) {
                 return unavailableAdvice();
@@ -486,7 +509,8 @@ public class TableService {
         });
     }
 
-    private record AiTurn(long version, UUID playerId, AiProfile profile, PokerAiStrategy.Context context) {}
+    private record AiTurn(long version, UUID playerId, AiProfile profile, PokerAiStrategy.Context context,
+                          TableForm.Stats memory, boolean tournament) {}
 
     private AiTurn captureAiTurn(PokerTable table) {
         PlayerState ai = table.currentPlayer();
@@ -501,12 +525,14 @@ public class TableService {
                 table.contestablePot(ai.id()), Math.min(ai.chips(), table.callAmount(ai.id())), table.currentBet(), table.minRaise(),
                 table.bigBlind(), ai.chips(), ai.streetBet(), table.canRaise(ai.id()),
                 distanceToDealer <= 1);
-        return new AiTurn(table.version(), ai.id(), table.aiProfile().forSeat(ai.seat()), context);
+        var memory = table.players().stream().filter(p -> !p.ai() && p.status() == PlayerStatus.ACTIVE)
+                .findFirst().map(p -> p.form().stats()).orElse(null);
+        return new AiTurn(table.version(), ai.id(), table.aiProfile().forSeat(ai.seat()), context, memory, table.isTournament());
     }
 
     private void playAiTurn(PokerTable table, AiTurn turn) {
         // Only immutable copies leave the table lock. A concurrent leave or delete invalidates the result.
-        var decision = aiStrategy.decide(turn.context(), turn.profile());
+        var decision = aiStrategy.decide(turn.context(), turn.profile(), turn.memory(), turn.tournament());
         table.access(() -> {
             var actor = table.currentPlayer();
             if (tables.get(table.id()) != table || table.version() != turn.version()
@@ -518,6 +544,7 @@ public class TableService {
     }
 
     private List<AccountService.SeatUpdate> seatUpdates(PokerTable table) {
+        if (table.isTournament()) return List.of(); // No simulated chips or results in wallet/history.
         // Mid-hand balances exclude the pot. Only commit completed hands or waiting seats.
         if (table.phase() != GamePhase.SHOWDOWN && table.phase() != GamePhase.WAITING) return List.of();
         var updates = new java.util.ArrayList<AccountService.SeatUpdate>();
@@ -558,7 +585,7 @@ public class TableService {
         try {
             // Read the balance after claiming the seat, never reuse a pre-departure balance.
             var identity = accounts.identity(accountId, token);
-            return table.join(accountId, identity.nickname(), buyIn, identity.chips());
+            return table.join(accountId, identity.nickname(), buyIn, table.isTournament() ? table.totalChips() : identity.chips());
         } catch (RuntimeException error) {
             accountTables.remove(accountId, table.id());
             throw error;

@@ -15,6 +15,18 @@ public final class PlayerState {
     private int reserveChips;
     private int streetBet;
     private int handBet;
+    private int ante;
+    private final TableForm form = new TableForm();
+
+    public TableForm form() { return form; }
+    public int ante() { return ante; }
+    // Dead money paid by the big blind, never a live bet or side-pot cap.
+    int postAnte(int amount) {
+        ante = Math.min(chips, amount);
+        chips -= ante;
+        if (chips == 0) status = PlayerStatus.ALL_IN;
+        return ante;
+    }
     private boolean acted;
     private boolean raiseAllowed;
     private boolean leaving;
@@ -115,6 +127,7 @@ public final class PlayerState {
         timedOut = false;
         streetBet = 0;
         handBet = 0;
+        ante = 0;
         acted = false;
         raiseAllowed = true;
         holeCards.clear();

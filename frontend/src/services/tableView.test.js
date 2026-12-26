@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { seatsFromViewer } from './tableView'
+import { seatsFromViewer, ringPosition } from './tableView'
 
 describe('seatsFromViewer', () => {
   it('places the viewer at the bottom while preserving relative seat order', () => {
@@ -24,4 +24,14 @@ describe('seatsFromViewer', () => {
     expect(seats.map(seat => seat.position)).toEqual([0, 3])
     expect(seats.map(seat => seat.player.id)).toEqual(['me', 'other'])
   })
+})
+
+it.each([7,8,9])('assigns %i seats unique positions relative to the viewer', count => {
+  const players = Array.from({ length: count }, (_, seat) => ({ id: String(seat), seat }))
+  const seats = seatsFromViewer(players, count, String(count-1))
+  expect(seats[0].actualSeat).toBe(count-1)
+  expect(seats[1].actualSeat).toBe(0)
+  const styles = seats.map(s => ringPosition(count, s.position))
+  expect(styles[0]).toEqual({ '--sx': '50%', '--sy': '86%' })
+  expect(new Set(styles.map(s => JSON.stringify(s))).size).toBe(count)
 })

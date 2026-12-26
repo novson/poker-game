@@ -37,6 +37,16 @@ const historyFilter = ref('ALL')
 const tableName = ref('周末牌局')
 const maxPlayers = ref(6)
 const privateTable = ref(false)
+const format = ref('')
+const racing = computed(() => privateTable.value && Boolean(format.value))
+function enterTournament() {
+  if (racing.value) return
+  privateTable.value = true
+  format.value = 'MAIN'
+  maxPlayers.value = 9
+  aiPlayers.value = 8
+  aiStyle.value = 'MIXED'
+}
 const aiLevel = ref('STANDARD')
 const aiStyle = ref('BALANCED')
 const aiPlayers = ref(maxPlayers.value - 1)
@@ -340,6 +350,7 @@ async function resumeSession(silent = false) {
 
 async function chooseAiTable() {
   if (busy.value || !soloWaitingSeat(table.value, playerId.value)) return
+  format.value = ''
   maxPlayers.value = table.value.maxPlayers
   privateTable.value = true
   leave()
@@ -375,18 +386,19 @@ async function prepareAiSeat(account, count) {
 async function createTable() {
   if (entryBlocked.value || seatPending.value) return
   if (!nickname.value.trim() || !tableName.value.trim()) return
-  if (!createBuyIn.value.valid) { error.value = createBuyIn.value.message; return }
+  if (!racing.value && !createBuyIn.value.valid) { error.value = createBuyIn.value.message; return }
   const options = {
     tableName: tableName.value,
     maxPlayers: maxPlayers.value,
     privateTable: privateTable.value,
     aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
-    aiPlayers: privateTable.value ? aiPlayers.value : 0,
-    buyIn: Number(buyIn.value),
+    aiPlayers: racing.value ? maxPlayers.value - 1 : privateTable.value ? aiPlayers.value : 0,
+    tournament: racing.value ? format.value : undefined,
+    buyIn: racing.value ? undefined : Number(buyIn.value),
     enhancedAnimations: enhancedAnimations.value,
-    squidGame: squidGame.value,
-    squidMarkerCount: squidGame.value ? Number(squidMarkerCount.value) : null,
-    squidPenaltyBigBlinds: squidGame.value ? Number(squidPenaltyBigBlinds.value) : null
+    squidGame: !racing.value && squidGame.value,
+    squidMarkerCount: !racing.value && squidGame.value ? Number(squidMarkerCount.value) : null,
+    squidPenaltyBigBlinds: !racing.value && squidGame.value ? Number(squidPenaltyBigBlinds.value) : null
   }
   seatPending.value = true
   try { await run(async () => {
@@ -501,7 +513,7 @@ async function loadAdvice() {
   if (adviceKey === key) return
   const requestId = ++adviceRequest
   adviceKey = key
-  if (!table.value?.privateTable || !playerId.value
+  if (!table.value?.privateTable || table.value.tournament || !playerId.value
       || !table.value.players.some(p => p.id === playerId.value && p.currentTurn)
       || ['WAITING', 'SHOWDOWN'].includes(table.value.phase)) {
     advice.value = null
@@ -619,7 +631,7 @@ async function settleLeave() {
     if (result.pending) {
       applyTable(result.table)
       notice.value = '已预约本手结束后离桌；你仍可继续行动，结算后会自动返回大厅'
-    } else finishLeaving('已结算离桌，筹码已保存，可以加入其他牌桌')
+    } else finishLeaving(table.value.tournament ? '已退出锦标赛，账号金币不变' : '已结算离桌，筹码已保存，可以加入其他牌桌')
   } catch (e) {
     if (table.value?.id === id && playerId.value === viewer) handleTableError(e)
   } finally {
@@ -834,7 +846,7 @@ onBeforeUnmount(() => {
         <h1>今晚，<br /><em>河牌见。</em></h1>
         <p>为认真牌局打造的实时德州扑克空间。无密码账号自动保存，朋友同桌或随时挑战 AI，筹码与战绩长期保留。</p>
         <div class="hero-proof" aria-label="产品能力">
-          <span><strong>2–6</strong><small>灵活桌型</small></span>
+          <span><strong>2–9</strong><small>灵活桌型</small></span>
           <span><strong>Live</strong><small>实时同步</small></span>
           <span><strong>NLH</strong><small>全押与边池</small></span>
         </div>
@@ -842,14 +854,18 @@ onBeforeUnmount(() => {
       <form class="create-card" @submit.prevent="createTable">
         <header class="create-card-head">
           <div><p class="form-index">QUICK SEAT</p><strong>创建你的牌桌</strong><small>约 10 秒即可入座</small></div>
-          <span class="stakes-badge"><small>默认盲注</small>{{ tableSettings.smallBlind }}/{{ tableSettings.bigBlind }}</span>
+          <span v-if="racing" class="stakes-badge"><small>起始盲注</small>{{ format === 'MAIN' ? '100/200' : '15/30' }}</span>
+          <span v-else class="stakes-badge"><small>默认盲注</small>{{ tableSettings.smallBlind }}/{{ tableSettings.bigBlind }}</span>
         </header>
         <label class="create-nickname"><span>玩家昵称<small v-if="accountProfile">已绑定长期账号</small></span><input v-model="nickname" maxlength="16" placeholder="例如：RiverKing" :disabled="!!accountProfile" required /></label>
         <div class="create-mode" aria-label="牌桌模式">
-          <button type="button" :aria-pressed="!privateTable" :class="{ active: !privateTable }" @click="privateTable = false">
+          <button type="button" :aria-pressed="!privateTable" :class="{ active: !privateTable }" @click="format = ''; privateTable = false">
             <span class="mode-icon">♣</span><span><strong>朋友牌桌</strong><small>创建后邀请朋友加入</small></span>
           </button>
-          <button type="button" :aria-pressed="privateTable" :class="{ active: privateTable }" @click="privateTable = true">
+          <button type="button" class="tournament-choice" :aria-pressed="racing" :class="{active:racing}" @click="enterTournament">
+            <span class="mode-icon">♛</span><span><strong>AI 锦标赛</strong><small>单桌淘汰赛</small></span>
+          </button>
+          <button type="button" :aria-pressed="privateTable && !racing" :class="{ active: privateTable && !racing }" @click="format = ''; privateTable = true">
             <span class="mode-icon">♦</span><span><strong>AI 私人桌</strong><small>立即和 AI 开始对局</small></span>
           </button>
         </div>
@@ -861,13 +877,22 @@ onBeforeUnmount(() => {
             <option v-for="(name, value) in styles" :key="value" :value="value"
               :disabled="value === 'MIXED' && aiPlayers < 2">{{ name }}</option>
           </select></label>
-          <small>{{ styleHints[aiStyle] }}</small>
+          <small v-if="!racing">{{ styleHints[aiStyle] }}</small>
         </div>
         <div class="create-essentials">
-          <label>人数<select v-model.number="maxPlayers"><option v-for="n in [2,3,4,5,6]" :key="n" :value="n">{{ n }} 人桌</option></select></label>
-          <label>比赛带入<input v-model.number="buyIn" type="number" :min="createBuyIn.minimum" :max="createBuyIn.maximum" step="1" :aria-invalid="!createBuyIn.valid" aria-describedby="create-buy-in-help" required /></label>
+          <label>人数<select v-model.number="maxPlayers"><option v-for="n in [2,3,4,5,6,7,8,9]" :key="n" :value="n">{{ n }} 人桌</option></select></label>
+          <label v-if="racing">赛制<select v-model="format">
+            <option value="MAIN">主赛 · 深筹</option><option value="TURBO">极速 · 淘汰赛</option>
+          </select></label>
+          <label v-else>比赛带入<input v-model.number="buyIn" type="number" :min="createBuyIn.minimum" :max="createBuyIn.maximum" step="1" :aria-invalid="!createBuyIn.valid" aria-describedby="create-buy-in-help" required /></label>
         </div>
-        <p id="create-buy-in-help" class="buy-in-help" :class="{ invalid: !createBuyIn.valid }">{{ createBuyIn.message || `本场比赛带入 ${createBuyIn.minimum}–${createBuyIn.maximum} · 账号金币 ${availableBalance}` }}</p>
+        <section v-if="racing" class="race-card">
+          <strong>{{ format === 'MAIN' ? '主赛 · 60,000 筹码' : '极速赛 · 3,000 筹码' }}</strong>
+          <span>{{ format === 'MAIN' ? '300 BB · 每 8 手升盲' : '100 BB · 每 4 手升盲' }}</span>
+          <small>{{ format === 'MAIN' ? '参考 WSOP 主赛起始结构 · 100/200' : '快节奏单桌赛 · 15/30' }} · 大盲另付 1 BB 前注</small>
+          <small>输光淘汰 · 不补码 · 无策略提示 · 不消耗账号金币</small>
+        </section>
+        <p v-else id="create-buy-in-help" class="buy-in-help" :class="{ invalid: !createBuyIn.valid }">{{ createBuyIn.message || `本场比赛带入 ${createBuyIn.minimum}–${createBuyIn.maximum} · 账号金币 ${availableBalance}` }}</p>
         <div v-if="!settingsReady && !settingsLoading && !initializing" class="lobby-error" role="alert">金额规则加载失败，重试后即可入座。<button type="button" @click="loadSettings">重试</button></div>
         <div class="table-options">
           <div class="motion-choice" role="group" aria-label="牌桌动画">
@@ -877,24 +902,24 @@ onBeforeUnmount(() => {
               {{ full ? '动画全面升级版' : '旧版简洁版' }}
             </button>
           </div>
-          <label class="squid-toggle"><input v-model="squidGame" type="checkbox" />鱿鱼游戏
+          <label v-if="!racing" class="squid-toggle"><input v-model="squidGame" type="checkbox" />鱿鱼游戏
             <small v-if="squidGame">{{ squidMarkerCount }} 个标记 · 罚金每人 {{ squidPenaltyBigBlinds }} BB</small>
           </label>
         </div>
         <details class="create-advanced">
-          <summary><span>更多设置</span><small>桌名、AI 数量与鱿鱼规则</small></summary>
+          <summary><span>更多设置</span><small>{{ racing ? '桌名' : '桌名、AI 数量与鱿鱼规则' }}</small></summary>
           <div class="create-advanced-body">
             <label>牌桌名称<input v-model="tableName" maxlength="30" required /></label>
-            <label v-if="privateTable">AI 选手数量<select v-model.number="aiPlayers"><option v-for="n in maxPlayers - 1" :key="n" :value="n">{{ n }} 位 AI</option></select></label>
-            <div v-if="squidGame" class="squid-options">
+            <label v-if="privateTable && !racing">AI 选手数量<select v-model.number="aiPlayers"><option v-for="n in maxPlayers - 1" :key="n" :value="n">{{ n }} 位 AI</option></select></label>
+            <div v-if="squidGame && !racing" class="squid-options">
               <label>鱿鱼标记数量<input v-model.number="squidMarkerCount" type="number" min="2" max="60" step="1" required /></label>
               <label>罚金（每个 BB）<input v-model.number="squidPenaltyBigBlinds" type="number" min="1" max="100" step="1" required /></label>
               <p>唯一赢下主池的玩家拿 1 个标记；标记发完后没有标记的人当鱿鱼，赔付给每个有标记的玩家各 {{ squidPenaltyBigBlinds }} 个 BB（AI 座位同样参与）。</p>
             </div>
-            <p>比赛带入从账号金币里锁定，输光了可在局间从钱包追加；其余金币留在钱包不受影响。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前账号金币 {{ availableBalance }}。</p>
+            <p v-if="!racing">比赛带入从账号金币里锁定，输光了可在局间从钱包追加；其余金币留在钱包不受影响。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前账号金币 {{ availableBalance }}。</p>
           </div>
         </details>
-        <button class="gold wide create-submit" :disabled="entryBlocked || !createBuyIn.valid"><span>{{ seatPending ? '正在入座…' : initializing || settingsLoading ? '正在准备…' : privateTable ? `创建 AI 私人桌 · ${aiPlayers} 位 AI` : '创建朋友牌桌' }}</span><b aria-hidden="true">→</b></button>
+        <button class="gold wide create-submit" :disabled="entryBlocked || (!racing && !createBuyIn.valid)"><span>{{ seatPending ? '正在入座…' : initializing || settingsLoading ? '正在准备…' : racing ? `参加 ${maxPlayers} 人锦标赛 · 对阵 ${maxPlayers - 1} 位 AI` : privateTable ? `创建 AI 私人桌 · ${aiPlayers} 位 AI` : '创建朋友牌桌' }}</span><b aria-hidden="true">→</b></button>
       </form>
     </section>
 

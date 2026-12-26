@@ -543,3 +543,16 @@ it('animates split main shares together, then side pots and returns, exactly onc
   expect(root.querySelector('.pot').textContent).toContain('结算底池 800')
   vi.useRealTimers()
 })
+
+it('shows the final rank immediately without suggesting another deal, buy-in or strategy', () => {
+  mountRoom(tableWith([
+    seat('me','Alice',0,{ status:'OUT' }), seat('ai','AI·小河',6000,{ ai:true,seat:1 })
+  ], { privateTable:true, maxPlayers:2, showdownHoldUntil:Date.now()+5000,
+    tournament: { format:'TURBO', champion:'ai', places:{ me:2, ai:1 }, highlights:[], remaining:-1,
+      alive:1, level:2, interval:4, ante:50 } }))
+  expect(root.querySelector('.race-result').textContent).toContain('第 2 名')
+  expect(root.querySelector('.race-exit')).toBeTruthy()
+  expect(root.querySelector('.status-copy').textContent).toContain('本场已结束')
+  expect(root.querySelector('.status-copy').textContent).not.toContain('下一局')
+  expect(root.querySelector('.chip-manager-toggle,.start-button,.strategy-panel')).toBeNull()
+})
