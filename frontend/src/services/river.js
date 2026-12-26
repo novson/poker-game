@@ -63,7 +63,7 @@ export function useRiver(table, online) {
 
   // Keep receiving live updates throughout the reveal. Never restore an old snapshot on finish.
   watch([table, online], ([now, ready], [old, wasReady]) => {
-    if (!ready || !wasReady || !now?.enhancedAnimations || now.id !== old?.id ||
+    if (!ready || !wasReady || now?.tournament?.fastForward || now?.tournament?.paused || !now?.enhancedAnimations || now.id !== old?.id ||
         now.handNumber !== old.handNumber || motion?.matches || document.hidden || now.settlementOpen) {
       clear()
       return

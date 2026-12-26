@@ -168,3 +168,29 @@ describe('公开桌的「开始下一局」只给创建人', () => {
     expect(root.querySelector('.hand-hold').textContent).toContain('7 秒后自动开始下一局')
   })
 })
+
+it('stops automatic dealing on pause and uses the shorter delay only on fast hands', async () => {
+  vi.useFakeTimers()
+  const table = reactive(tableWith({ privateTable:true, maxPlayers:9, tournament:{
+    format:'MAIN_900', level:1, ante:200, interval:8, remaining:4, alive:898, places:{}, highlights:[],
+    field:{ tables:100, entrants:900, rank:12, average:60133, leaders:[], finalTable:false },
+    paused:false, fastForward:true
+  } }))
+  mountRoom(table)
+  expect(root.querySelector('.race-strip').textContent).toContain('第 12 名')
+  expect(root.querySelector('.start-button').textContent).toContain('1 秒')
+  table.tournament.paused = true
+  await vueTick()
+  expect(root.querySelector('.pause-cover')).toBeTruthy()
+  await vi.advanceTimersByTimeAsync(25000)
+  expect(startCalls).toBe(0)
+  table.tournament.paused = false
+  table.tournament.fastForward = false
+  table.tournament.field.finalTable = true
+  table.tournament.alive = 9
+  await vueTick()
+  expect(root.querySelector('.race-strip').textContent).toContain('决赛桌')
+  expect(root.querySelector('.start-button').textContent).toContain('3 秒')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(startCalls).toBe(1)
+})

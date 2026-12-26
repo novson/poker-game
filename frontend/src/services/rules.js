@@ -10,7 +10,8 @@ export function soloWaitingSeat(table, playerId) {
 }
 
 export function canStart(table) {
-  if (table.tournament?.champion || squidPenaltyPending(table)) return false
+  if (table.tournament?.paused || table.tournament?.champion || squidPenaltyPending(table)) return false
+  if (table.tournament?.field) return ['WAITING', 'SHOWDOWN'].includes(table.phase) && table.tournament.alive > 1
   return ['WAITING', 'SHOWDOWN'].includes(table.phase) && table.players.filter(player =>
     !player.leaving && ((player.chips || 0) > 0 || (player.ai
       && (player.reserveChips || 0) >= (table.minBuyIn || 1)))).length >= 2

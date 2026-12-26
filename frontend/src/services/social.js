@@ -43,7 +43,9 @@ const personas = {
 }
 
 export function persona(player) {
-  const [kind, name, raise, win, loss, hit] = personas[player.nickname] || personas['AI·小河']
+  const number = /^AI·(\d+)$/.exec(player.nickname)
+  const fallback = number ? ['AI·小河','AI·阿福','AI·梅花','AI·红桃','AI·黑桃'][Number(number[1]) % 5] : 'AI·小河'
+  const [kind, name, raise, win, loss, hit] = personas[player.nickname] || personas[fallback]
   return { kind, name, raise, win, loss, hit }
 }
 

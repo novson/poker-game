@@ -35,11 +35,52 @@ public final class PokerTable {
         if (!privateTable || squidGame || !players.isEmpty() || startingChips != format.stack)
             throw new IllegalStateException("锦标赛必须在专用私人桌入座前设置");
         tournament = new Tournament(format);
+        if (format == Tournament.Format.MAIN_900) {
+            if (maxPlayers != TournamentField.SEATS) throw new IllegalArgumentException("900 人主赛使用九人桌");
+            tournament.openField();
+        }
+    }
+
+    static PokerTable backgroundHand(List<TournamentField.Entry> seats, long hand) {
+        var format = Tournament.Format.MAIN_900;
+        var table = new PokerTable(UUID.randomUUID(), "外桌", seats.size(), format.stack, 1, format.stack,
+                format.stack * TournamentField.ENTRIES, format.small(hand), format.big(hand), true);
+        table.tournament = new Tournament(format);
+        for (int i = 0; i < seats.size(); i++) table.players.add(seats.get(i).sit(i));
+        table.handNumber = hand - 1;
+        table.start(seats.get(0).id());
+        return table;
+    }
+
+    private long pausedTurnMillis;
+    private long pausedHoldMillis;
+    public boolean paused() { return isTournament() && tournament.paused(); }
+    public boolean fastForward() { return isTournament() && tournament.fastForward(); }
+
+    public synchronized void pause(UUID playerId, boolean value) {
+        if (!isTournament() || !isOwner(playerId) || tournament.finished() || requirePlayer(playerId).leaving())
+            throw new IllegalStateException("仅可暂停或恢复自己尚未结束的 AI 锦标赛");
+        if (paused() == value) return;
+        Instant now = clock.instant();
+        if (value) {
+            pausedTurnMillis = turnStartedAt == null ? 0 : Math.max(0, now.toEpochMilli() - turnStartedAt.toEpochMilli());
+            pausedHoldMillis = Math.max(0, showdownHoldUntil - now.toEpochMilli());
+            turnStartedAt = null;
+            showdownHoldUntil = 0;
+        } else {
+            if (currentPlayer() != null) turnStartedAt = now.minusMillis(pausedTurnMillis);
+            if (pausedHoldMillis > 0) showdownHoldUntil = now.toEpochMilli() + pausedHoldMillis;
+        }
+        tournament.pause(value);
+    }
+
+    private void requireRunning() {
+        if (paused()) throw new IllegalStateException("请先继续比赛");
     }
 
     public boolean isTournament() { return tournament != null; }
     public Tournament.View tournamentView() {
-        return isTournament() ? tournament.view(handNumber, players.size()) : null;
+        return isTournament() ? tournament.view(handNumber, players, phase != GamePhase.WAITING && phase != GamePhase.SHOWDOWN) : null;
     }
 
     private void requireCashTable() {
@@ -77,7 +118,7 @@ public final class PokerTable {
     public boolean aiReady(Instant now) {
         if (!privateTable || turnStartedAt == null) return false;
         var actor = currentPlayer();
-        return actor != null && actor.ai() && !now.isBefore(turnStartedAt.plusMillis(isTournament() ? 300 : 750));
+        return actor != null && actor.ai() && (fastForward() || !now.isBefore(turnStartedAt.plusMillis(isTournament() ? 300 : 750)));
     }
 
     // Only public events from the most recently completed hand go to seated participants.
@@ -223,7 +264,9 @@ public final class PokerTable {
     public synchronized long advanceVersion() { return ++version; }
 
     public synchronized void requestLeave(UUID playerId, UUID reconnectToken) {
-        authenticate(playerId, reconnectToken).requestLeave();
+        var player = authenticate(playerId, reconnectToken);
+        if (paused()) pause(playerId, false);
+        player.requestLeave();
     }
 
     // Resolve transfers while both parties are present, before the account snapshot.
@@ -375,13 +418,14 @@ public final class PokerTable {
      * 且**不是真摊牌比过牌**（比过牌的底牌本来就公开了，再亮一次没意义）。
      */
     public boolean canShowCards(UUID playerId) {
-        return phase == GamePhase.SHOWDOWN && !comparedShowdown
+        return !paused() && phase == GamePhase.SHOWDOWN && !comparedShowdown
                 && showdownWinnerIds.contains(playerId)
                 && !revealedPlayerIds.contains(playerId);
     }
 
     /** 本手获胜者主动亮牌，亮出后所有人都能看到。 */
     public synchronized void showCards(UUID playerId, UUID reconnectToken) {
+        requireRunning();
         authenticate(playerId, reconnectToken);
         if (phase != GamePhase.SHOWDOWN) throw new IllegalStateException("当前没有可以展示的牌局");
         if (!showdownWinnerIds.contains(playerId)) throw new IllegalStateException("只有本手获胜者可以展示底牌");
@@ -618,6 +662,7 @@ public final class PokerTable {
     }
 
     public synchronized void start(UUID playerId) {
+        requireRunning();
         requirePlayer(playerId);
         if (phase != GamePhase.WAITING && phase != GamePhase.SHOWDOWN)
             throw new IllegalStateException("牌局已经开始");
@@ -629,6 +674,7 @@ public final class PokerTable {
         if (squidGame) squidIds.clear();
         if (isTournament()) {
             if (tournament.finished()) throw new IllegalStateException("锦标赛已经结束");
+            tournament.prepare(players);
             smallBlind = tournament.format().small(handNumber + 1);
             bigBlind = tournament.format().big(handNumber + 1);
         } else autoTopUpAi();
@@ -701,6 +747,7 @@ public final class PokerTable {
     }
 
     private void act(UUID playerId, ActionType type, Integer raiseTo, boolean timedOut) {
+        requireRunning();
         if (phase == GamePhase.WAITING || phase == GamePhase.SHOWDOWN)
             throw new IllegalStateException("当前没有进行中的牌局");
         PlayerState player = requirePlayer(playerId);
@@ -725,6 +772,7 @@ public final class PokerTable {
             case ALL_IN -> handleAllIn(player);
         }
 
+        if (isTournament() && !player.ai() && !timedOut && type == ActionType.FOLD) tournament.fold();
         if (currentBet > priorBet) player.form().raise();
         if (type != ActionType.FOLD) voluntaryAiReveal = null;
         recordEvent((timedOut ? "超时自动 · " : "") + message);
@@ -993,7 +1041,7 @@ public final class PokerTable {
         flushSquidNotice();
         // 不管是真摊牌还是别人全弃了，都留 5 秒让人看清楚结果，
         // 「开始下一局」不该立刻把刚结束的牌面顶掉。
-        showdownHoldUntil = clock.instant().toEpochMilli() + SHOWDOWN_HOLD_MILLIS;
+        showdownHoldUntil = clock.instant().toEpochMilli() + (fastForward() ? 600 : SHOWDOWN_HOLD_MILLIS);
     }
 
     // ===== 鱿鱼游戏核心 =====
@@ -1231,6 +1279,7 @@ public final class PokerTable {
 
     /** 换座：把玩家移到目标空座（只能两局之间，且目标座位必须为空且在范围内）。 */
     public synchronized void changeSeat(UUID playerId, UUID reconnectToken, int targetSeat) {
+        if (isTournament()) throw new IllegalStateException("锦标赛座位由系统分配");
         PlayerState player = authenticate(playerId, reconnectToken);
         if (phase != GamePhase.WAITING && phase != GamePhase.SHOWDOWN)
             throw new IllegalStateException("只能在两局之间换座");

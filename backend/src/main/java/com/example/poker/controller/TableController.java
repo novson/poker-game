@@ -64,6 +64,11 @@ public class TableController {
         return service.reconnect(tableId, request.playerId(), request.reconnectToken());
     }
 
+    @PostMapping("/{tableId}/pause")
+    public TableViews.TableView pause(@PathVariable UUID tableId, @Valid @RequestBody Requests.PauseCommand request) {
+        return service.pause(tableId, request.playerId(), request.reconnectToken(), request.paused());
+    }
+
     @PostMapping("/{tableId}/start")
     public TableViews.TableView start(@PathVariable UUID tableId, @Valid @RequestBody Requests.PlayerCommand request) {
         return service.start(tableId, request.playerId(), request.reconnectToken());

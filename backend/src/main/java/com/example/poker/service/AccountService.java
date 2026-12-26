@@ -40,6 +40,12 @@ public class AccountService {
     private final PokerSettings settings;
     private final Path storageFile;
     private final GameStore store;
+    // Legacy JSON accounts stay in place. Only isolated tournament checkpoints need a sidecar.
+    private GameStore tournamentStore;
+
+    private Path tournamentPath() {
+        return storageFile.resolveSibling(storageFile.getFileName() + ".tournaments.db");
+    }
     private final Map<UUID, StoredAccount> accounts = new LinkedHashMap<>();
     private final SecureRandom random = new SecureRandom();
 
@@ -78,14 +84,20 @@ public class AccountService {
     }
 
     synchronized List<PokerTable> restoredTables() {
-        return store == null ? List.of() : store.tables();
+        if (store != null) return store.tables();
+        if (storageFile == null || !Files.exists(tournamentPath())) return List.of();
+        tournamentStore = new GameStore(tournamentPath(), Map::of);
+        return tournamentStore.tables();
     }
 
     synchronized PokerTable checkpoint(UUID id) {
-        return store == null ? null : store.recover(id);
+        var source = store != null ? store : tournamentStore;
+        return source == null ? null : source.recover(id);
     }
 
-    boolean durableTables() { return store != null; }
+    boolean durableTables(PokerTable table) {
+        return store != null || (storageFile != null && table.isTournament());
+    }
 
     public synchronized AccountViews.AccountSession create(String rawNickname) {
         String nickname = normalizeNickname(rawNickname);
@@ -257,6 +269,11 @@ public class AccountService {
     }
 
     synchronized void saveSeats(List<SeatUpdate> updates, PokerTable table, boolean closed) {
+        if (store == null && table != null && table.isTournament() && storageFile != null) {
+            if (tournamentStore == null) tournamentStore = new GameStore(tournamentPath(), Map::of);
+            tournamentStore.save(null, table, closed);
+            return;
+        }
         Map<UUID, StoredAccount> changes = new LinkedHashMap<>();
         for (var update : updates) {
             var account = require(update.accountId());

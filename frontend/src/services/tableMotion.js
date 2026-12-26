@@ -4,7 +4,7 @@ import { collectBetFlights } from './tableEffects'
 
 // Snapshot only public transitions. No replay on initial load or a restored connection.
 function frame({ table, connected }) {
-  if (!table.enhancedAnimations || !connected) return null
+  if (!table.enhancedAnimations || table.tournament?.paused || table.tournament?.fastForward || !connected) return null
   return {
     id: table.id, hand: table.handNumber, phase: table.phase, board: table.communityCards.length,
     players: table.players.map(p => ({

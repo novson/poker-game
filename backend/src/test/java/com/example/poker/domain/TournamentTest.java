@@ -119,4 +119,58 @@ class TournamentTest {
         assertThat(review.pot()).isEqualTo(90);
         assertThat(table.tournamentView().highlights().get(0).pot()).isEqualTo(90);
     }
+
+    @Test
+    void mainEventBalancesTablesAndAwardsAll54MillionToOneChampion() {
+        var table = race(9, Tournament.Format.MAIN_900);
+        var me = table.players().get(0).id();
+        var state = table.tournamentView();
+        assertThat(state.alive()).isEqualTo(900);
+        assertThat(state.field().tables()).isEqualTo(100);
+        assertThat(state.field().average()).isEqualTo(60000);
+        assertThat(state.field().rank()).isOne();
+        boolean playedFinal = false;
+        for (int n = 1; n <= 400 && state.champion() == null; n++) {
+            boolean last = state.field().finalTable();
+            var before = state;
+            table.start(me);
+            int local = (int) table.players().stream().filter(p -> !p.holeCards().isEmpty()).count();
+            if (last) {
+                playedFinal = true;
+                assertThat(local).isEqualTo(before.alive());
+            } else {
+                assertThat(local).isEqualTo((before.alive() + before.field().tables()-1) / before.field().tables());
+            }
+            while (table.currentPlayer() != null) {
+                var p = table.currentPlayer();
+                table.act(p.id(), ActionType.FOLD, null);
+                if (!p.ai()) assertThat(table.fastForward()).isEqualTo(!last);
+            }
+            state = table.tournamentView();
+            assertThat(state.alive()).isBetween(1, before.alive());
+            assertThat(state.field().tables()).isEqualTo((state.alive()+8)/9);
+            if (last) assertThat(state.fastForward()).isFalse();
+            if (before.places().containsKey(me)) assertThat(state.places()).containsEntry(me, before.places().get(me));
+        }
+        assertThat(playedFinal).isTrue();
+        assertThat(state.champion()).isNotNull();
+        assertThat(state.alive()).isOne();
+        assertThat(state.field().leaders()).singleElement().satisfies(p -> assertThat(p.chips()).isEqualTo(54000000));
+    }
+
+    @Test
+    void pausedHumanTurnCannotTimeOutOrActUntilResumed() {
+        var table = race(2, Tournament.Format.MAIN);
+        var hero = table.players().get(0);
+        table.start(hero.id());
+        assertThat(table.currentPlayer()).isSameAs(hero);
+        long deadline = table.actionDeadlineEpochMillis();
+        table.pause(hero.id(), true);
+        assertThat(table.expireTurn(java.time.Instant.ofEpochMilli(deadline).plusSeconds(86400))).isFalse();
+        assertThatThrownBy(() -> table.act(hero.id(), ActionType.FOLD, null)).hasMessageContaining("继续比赛");
+        table.pause(hero.id(), false);
+        assertThat(table.actionDeadlineEpochMillis()).isGreaterThanOrEqualTo(deadline);
+        assertThat(table.currentPlayer()).isSameAs(hero);
+        assertThat(table.expireTurn(java.time.Instant.ofEpochMilli(table.actionDeadlineEpochMillis()))).isTrue();
+    }
 }

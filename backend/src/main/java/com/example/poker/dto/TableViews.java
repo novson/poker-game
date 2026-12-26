@@ -24,7 +24,8 @@ public final class TableViews {
                                GamePhase phase, String phaseLabel, Instant createdAt) {
         public static TableSummary from(PokerTable table) {
             int aiCount = (int) table.players().stream().filter(PlayerState::ai).count();
-            return new TableSummary(table.id(), table.name(), table.players().size(), table.maxPlayers(), aiCount,
+            int seated = (int) table.players().stream().filter(p -> p.seat() < table.maxPlayers()).count();
+            return new TableSummary(table.id(), table.name(), seated, table.maxPlayers(), aiCount,
                     table.privateTable(), table.totalChips(), table.smallBlind(), table.bigBlind(),
                     table.minBuyIn(), table.defaultBuyIn(), table.maxBuyIn(),
                     table.phase(), table.phase().label(), table.createdAt());
@@ -119,7 +120,7 @@ public final class TableViews {
                         player.reserveChips(), player.totalChips(),
                         player.streetBet(), player.handBet() + player.ante(), player.status().name(),
                         player.ai(), player.ai() ? table.aiProfile().forSeat(player.seat()).style() : null,
-                        player.seat() == table.dealerSeat(), player.seat() == table.currentTurnSeat(),
+                        player.seat() == table.dealerSeat(), !table.paused() && player.seat() == table.currentTurnSeat(),
                         player.raiseAllowed(), table.showdownWinner(player.id()),
                         table.showdownBestCards(player.id()).stream().map(Card::toString).toList(), cards,
                         player.leaving(), player.timedOut(),

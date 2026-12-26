@@ -145,3 +145,19 @@ it('clears an active duel on disconnect and ignores returned chips when finding 
   expect(comebackWinner(t)).toBe('a')
   expect(t.players[1].winner).toBe(true)
 })
+
+it('skips folded-hand reveals, restores the final-table river and cancels it on pause', async () => {
+  live.value = { ...snapshot(5), tournament:{ fastForward:true } }
+  await nextTick()
+  expect(river.step.value).toBe('')
+  expect(river.display.value.phase).toBe('SHOWDOWN')
+  live.value = { ...snapshot(4), handNumber:2, tournament:{ field:{finalTable:true} } }
+  await nextTick()
+  live.value = { ...snapshot(5), handNumber:2, tournament:{ fastForward:false, field:{finalTable:true} } }
+  await nextTick()
+  expect(river.step.value).toBe('cover')
+  live.value = { ...live.value, tournament:{ paused:true } }
+  await nextTick()
+  expect(river.step.value).toBe('')
+  expect(river.display.value.tournament.paused).toBe(true)
+})

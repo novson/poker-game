@@ -231,3 +231,13 @@ it('allows an eliminated viewer to continue watching until a champion is declare
   expect(canStart(table)).toBe(false)
   expect(canAutoStartNextHand(table, viewer)).toBe(false)
 })
+
+it('allows a lone survivor to receive players from other tables after the pause ends', () => {
+  const table = { privateTable:true, phase:'SHOWDOWN', players:[{chips:500}],
+    tournament:{ field:{tables:2}, alive:12, paused:true } }
+  expect(canStart(table)).toBe(false)
+  expect(canAutoStartNextHand(table,table.players[0])).toBe(false)
+  table.tournament.paused = false
+  expect(canStart(table)).toBe(true)
+  expect(canAutoStartNextHand(table,table.players[0])).toBe(true)
+})

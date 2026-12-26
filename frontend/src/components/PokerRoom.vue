@@ -36,7 +36,7 @@ const props = defineProps({
   connected: Boolean,
   refreshing: Boolean
 })
-const emit = defineEmits(['skip-river', 'action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
+const emit = defineEmits(['pause', 'skip-river', 'action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
 const leavePanelOpen = ref(false)
 const standings = ref(null)
 const tournament = computed(() => props.table.tournament)
@@ -234,7 +234,7 @@ const publicAutoCancelled = ref(false)
 const autoStartEmitted = ref(false)
 // 没有服务端保留时间戳时（旧状态/兜底），沿用原来的相对倒计时
 const autoStartSeconds = computed(() => {
-  if (props.table.privateTable) return startButtonVisible.value && autoNext.value ? 3 : 0
+  if (props.table.privateTable) return startButtonVisible.value && autoNext.value ? (tournament.value?.fastForward ? 1 : 3) : 0
   if (publicAutoDeadline.value) return 0
   return startButtonVisible.value ? 10 : 0
 })
@@ -641,6 +641,8 @@ onBeforeUnmount(() => {
     </symbol>
   </svg>
   <main class="room-shell" :data-theme="theme" :data-face="face" :class="{
+    'final-table': tournament?.field?.finalTable,
+    'fast-hand': tournament?.fastForward,
     'has-turn-controls': myTurn,
     'active-hand': !betweenHands,
     'between-hands': betweenHands,
@@ -695,6 +697,9 @@ onBeforeUnmount(() => {
         <h1>{{ table.name }}</h1>
       </div>
       <div class="room-tools">
+        <button v-if="tournament && !tournament.champion" class="form-open pause-open" type="button"
+          :disabled="busy || !connected || me?.leaving" @click="emit('pause', !tournament.paused)"
+          :aria-label="tournament.paused ? '继续比赛' : '暂停并存档'">{{ tournament.paused ? '▶' : '暂停' }}</button>
         <button v-if="!tournament" class="form-open" @click="standings.open()" aria-label="本桌战绩与称号">♛</button>
         <div class="connection" :class="{ online: connected }">
           <span></span>{{ connected ? '实时在线' : '正在重连' }}
@@ -710,12 +715,12 @@ onBeforeUnmount(() => {
     <Standings ref="standings" :table="table" :viewer="playerId" />
     <section v-if="leavePanelOpen" class="leave-panel" aria-label="离桌选项">
       <header><strong>离开牌桌</strong><button type="button" aria-label="关闭离桌选项" @click="leavePanelOpen = false">×</button></header>
-      <p v-if="tournament">退出后本场比赛结束，账号金币不变。暂离可保留座位，行动倒计时仍会继续。</p>
+      <p v-if="tournament">退出后本场比赛结束，账号金币不变。暂离会暂停比赛，保留手牌、筹码和剩余行动时间。</p>
       <p v-else>{{ betweenHands ? '结算离桌后可加入其他牌桌，筹码与战绩会保留。' : '本手结束后结算离桌，不影响本手下注和获胜资格。等待期间仍可行动。' }}</p>
       <button class="gold" :disabled="busy || !connected || me?.leaving" @click="leavePanelOpen = false; clearAutoTimer(); emit('settle-leave')">
         {{ me?.leaving ? '已预约本手结束后离桌' : tournament && betweenHands ? '退出锦标赛' : betweenHands ? '结算离桌' : '本手结束后离桌' }}
       </button>
-      <button class="ghost-button" @click="emit('leave')">暂离并保留座位</button>
+      <button class="ghost-button" @click="emit('leave')">{{ tournament && !tournament.champion ? '暂停并返回大厅' : '暂离并保留座位' }}</button>
     </section>
 
     <section v-if="settlementVisible" class="settlement-panel" aria-label="本局试算">
@@ -845,7 +850,16 @@ onBeforeUnmount(() => {
     </section>
 
     <section ref="tableStage" class="table-stage">
-      <div class="table-scene" :class="{ ring }" :style="{ zoom: sceneZoom, width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
+      <div v-if="tournament?.paused" class="pause-cover">
+        <section role="status">
+          <small>第 {{ table.handNumber }} 手 · {{ tournament.alive }} 人在赛</small>
+          <strong>比赛已暂停</strong>
+          <span>进度已保存，行动计时已冻结</span>
+          <button class="gold" :disabled="busy || !connected" @click="emit('pause', false)">继续比赛</button>
+          <button class="ghost-button" :disabled="busy" @click="emit('leave')">返回大厅</button>
+        </section>
+      </div>
+      <div class="table-scene" :inert="tournament?.paused" :class="{ ring }" :style="{ zoom: sceneZoom, width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
       <div class="poker-table" :class="{ enhanced: table.enhancedAnimations, 'short-table': sceneLayout.tableHeight < 370,
         'major-pot': (settledPot ?? table.pot) >= 20 * table.bigBlind, 'river-focus': riverStep && riverStep !== 'runout' }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
         <div class="felt-copy">
@@ -968,6 +982,7 @@ onBeforeUnmount(() => {
               :key="reactions.get(seat.player.id).key" role="status">{{ reactions.get(seat.player.id).text }}</span>
             <span v-if="seat.player.streetBet" class="bet-chip"><ChipStack v-if="table.enhancedAnimations" :amount="seat.player.streetBet" :blind="table.bigBlind" />{{ seat.player.streetBet }}</span>
           </template>
+          <span v-else-if="tournament" class="empty-seat">空位</span>
           <button v-else class="empty-seat" type="button"
             :disabled="!betweenHands || busy"
             :title="betweenHands ? '点击坐到这个座位' : '牌局进行中不能换座'"
@@ -1030,12 +1045,15 @@ onBeforeUnmount(() => {
         :street="riverStep === 'face' ? '转牌' : table.phaseLabel" />
       <div v-else class="status-copy">
         <span class="status-kicker">{{ myTurn ? 'YOUR ACTION' : betweenHands ? 'TABLE STATUS' : 'LIVE ACTION' }}</span>
-        <p>{{ statusMessage }}</p>
-        <small v-if="myTurn">轮到你了 · {{ actionClock.seconds }} 秒 · 跟注额 {{ callAmount }}</small>
+        <p>{{ tournament?.paused ? '比赛已暂停' : tournament?.fastForward && !betweenHands ? '已弃牌 · 正在快进到结算' : statusMessage }}</p>
+        <small v-if="tournament?.paused">恢复后从当前进度继续</small>
+        <small v-else-if="myTurn">轮到你了 · {{ actionClock.seconds }} 秒 · 跟注额 {{ callAmount }}</small>
         <small v-else-if="tournament?.champion">本场已结束 · 点击排名查看精彩牌局</small>
+        <small v-else-if="tournament?.fastForward && !betweenHands">其他桌同步结算中</small>
         <small v-else-if="thinkingAi" class="thinking-status" role="status">{{ thinkingAi.nickname }} 正在思考…</small>
         <small v-else-if="waitingForNextHand">你已入座，本手旁观，下一局开始参与</small>
         <small v-else-if="holdSeconds && publicCountdownVisible" class="hand-hold">{{ nextHandCountdown }} 秒后自动开始下一局</small>
+        <small v-else-if="tournament?.field?.finalTable && holdSeconds" class="hand-hold">决赛桌 · 已恢复正常节奏</small>
         <small v-else-if="holdSeconds" class="hand-hold">本手结果保留中 · {{ holdSeconds }} 秒后可开始下一局</small>
         <small v-else-if="waitingForOwner" class="hand-hold">等待房主开始下一局</small>
         <small v-else-if="soloWaitingSeat(table, playerId)">{{ table.privateTable ? '当前没有 AI 入座，可重新建桌' : '朋友牌桌 · 等待好友加入' }}</small>

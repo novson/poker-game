@@ -51,6 +51,7 @@ public final class Requests {
                             UUID accountId,
                             UUID accountToken,
                             @Min(1) @Max(10_000_000) Integer buyIn) {}
+    public record PauseCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken, @NotNull Boolean paused) {}
     public record PlayerCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken) {}
     /** 换座：seat 是 0 起的座位号，目标座位必须为空。 */
     public record SeatCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,

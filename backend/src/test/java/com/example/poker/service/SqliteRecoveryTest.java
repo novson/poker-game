@@ -216,4 +216,60 @@ class SqliteRecoveryTest {
         assertThat(profile.chips()).isEqualTo(10000);
         assertThat(profile.overall().hands()).isZero();
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true,false})
+    void pausesAndRestoresLargeFieldWithEitherAccountStore(boolean sqlite) {
+        java.util.function.Supplier<AccountService> reopen = () -> sqlite ? open() :
+                new AccountService(mapper, settings, dir.resolve("accounts.json"));
+        var accounts = reopen.get();
+        var a = accounts.create("Alice");
+        var service = tables(accounts);
+        var session = service.create("Large", "Alice", a.accountId(), a.accountToken(), 9, true, 8, null,
+                false, null, null, null, true, com.example.poker.domain.Tournament.Format.MAIN_900);
+        var id = session.table().id();
+        var viewer = session.playerId();
+        var token = session.reconnectToken();
+        var active = service.start(id, viewer, token);
+        assertThat(active.players()).hasSize(9);
+        assertThatThrownBy(() -> service.pause(id, viewer, java.util.UUID.randomUUID(), true))
+                .isInstanceOf(com.example.poker.domain.TableAccessException.class);
+        var paused = service.pause(id, viewer, token, true);
+        assertThat(paused.tournament().paused()).isTrue();
+        assertThat(paused.actionDeadline()).isZero();
+        assertThat(paused.players()).noneMatch(p -> p.currentTurn());
+        assertThatThrownBy(() -> service.act(id, viewer, token, ActionType.FOLD, null))
+                .hasMessageContaining("继续比赛");
+        service.expireTurns(java.time.Instant.now().plusSeconds(86400));
+        var restored = tables(reopen.get());
+        restored.expireTurns(java.time.Instant.now().plusSeconds(86400));
+        var seat = restored.accountSeat(a.accountId(), a.accountToken()).orElseThrow();
+        assertThat(seat.table()).usingRecursiveComparison().ignoringFields("serverTime").isEqualTo(paused);
+        var running = restored.pause(id, viewer, token, false);
+        assertThat(running.actionDeadline()).isPositive();
+        assertThat(running.players()).isEqualTo(active.players());
+        for (int i=0; i<60 && running.phase()!=GamePhase.SHOWDOWN; i++) {
+            if (running.players().get(0).currentTurn()) {
+                running = restored.act(id, viewer, token, ActionType.FOLD, null);
+                assertThat(running.tournament().fastForward()).isTrue();
+            } else {
+                restored.expireTurns(java.time.Instant.now().plusSeconds(60));
+                running = restored.get(id, viewer, token);
+            }
+        }
+        assertThat(running.phase()).isEqualTo(GamePhase.SHOWDOWN);
+        var saved = restored.pause(id, viewer, token, true);
+        var tomorrow = tables(reopen.get());
+        assertThat(tomorrow.get(id, viewer, token).tournament()).isEqualTo(saved.tournament());
+        assertThatThrownBy(() -> tomorrow.start(id, viewer, token)).hasMessageContaining("继续比赛");
+        tomorrow.pause(id, viewer, token, false);
+        var next = tomorrow.start(id, viewer, token);
+        assertThat(next.tournament().fastForward()).isFalse();
+        assertThat(next.tournament().alive()).isEqualTo(saved.tournament().alive());
+        assertThat(next.handNumber()).isEqualTo(2);
+        tomorrow.delete(id);
+        var after = reopen.get();
+        assertThat(tables(after).adminList()).isEmpty();
+        assertThat(after.profile(a.accountId(), a.accountToken()).chips()).isEqualTo(10000);
+    }
 }

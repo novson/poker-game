@@ -92,7 +92,7 @@ it('requires fresh data after reconnecting even if a fallback poll succeeded', a
   expect(room().getAttribute('connected')).toBe('true')
 })
 
-async function createAiFromLobby(previous, accept = true, mode = ".create-mode button:last-child") {
+async function createAiFromLobby(previous, accept = true, mode = ".create-mode button:last-child", format) {
   app.unmount()
   localStorage.clear()
   localStorage.setItem('poker.account', JSON.stringify({ accountId: 'account', accountToken: 'key' }))
@@ -107,6 +107,13 @@ async function createAiFromLobby(previous, accept = true, mode = ".create-mode b
   await settle()
   root.querySelector(mode).click()
   await settle()
+  if (format) {
+    const select = root.querySelector('option[value="MAIN_900"]').parentElement
+    select.value = format
+    select.dispatchEvent(new Event('change'))
+    await settle()
+    expect(root.querySelector('.field-intro').textContent).toContain('弃牌快进')
+  }
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(accept)
   try {
     root.querySelector('.create-submit').click()
@@ -161,4 +168,11 @@ it('creates a full nine-handed main event with no wallet buy-in or training tips
   change(9)
   await settle()
   expect(api.advice).not.toHaveBeenCalled()
+})
+
+it('sends nine local seats and eight local AI for the 900-player field', async () => {
+  await createAiFromLobby(null, true, '.tournament-choice', 'MAIN_900')
+  expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({
+    tournament:'MAIN_900', maxPlayers:9, aiPlayers:8, privateTable:true, buyIn:undefined, squidGame:false
+  }))
 })

@@ -53,6 +53,9 @@ export const api = {
   }),
   getTable: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}?${new URLSearchParams({ playerId, reconnectToken })}`),
   advice: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}/advice?${new URLSearchParams({ playerId, reconnectToken })}`),
+  pause: (tableId, playerId, reconnectToken, paused) => request(`/api/tables/${tableId}/pause`, {
+    method: 'POST', headers: jsonHeaders, keepalive: true, body: JSON.stringify({ playerId, reconnectToken, paused })
+  }),
   start: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}/start`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken })
   }),

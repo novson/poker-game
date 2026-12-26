@@ -175,6 +175,8 @@ public class TableService {
                                          Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
                                          AiProfile profile, boolean enhancedAnimations, Tournament.Format format) {
         int seats = maxPlayers == null ? (format == null ? 6 : 9) : maxPlayers;
+        if (format == Tournament.Format.MAIN_900 && seats != 9)
+            throw new IllegalArgumentException("900 人主赛使用九人桌");
         if (seats < 2 || seats > 9) throw new IllegalArgumentException("支持 2 到 9 人桌");
         if (format != null && (!Boolean.TRUE.equals(privateTable) || Boolean.TRUE.equals(squidGame)))
             throw new IllegalArgumentException("AI 锦标赛仅限私人桌，不支持鱿鱼游戏");
@@ -199,7 +201,7 @@ public class TableService {
                 values.totalChips(), values.minBuyIn(), values.defaultBuyIn(), values.maxBuyIn(),
                 values.smallBlind(), values.bigBlind(), isPrivate, squid, markerCount, penaltyBlinds)
                 : new PokerTable(UUID.randomUUID(), tableName.trim(), seats, format.stack, 1, format.stack,
-                        format.stack * seats, format.small(1), format.big(1), true, false, 0, 0);
+                        format.stack * (format == Tournament.Format.MAIN_900 ? 900 : seats), format.small(1), format.big(1), true, false, 0, 0);
         if (format != null) table.configureTournament(format);
         table.configureAnimations(enhancedAnimations);
         if (isPrivate) table.configureAi(profile);
@@ -299,6 +301,15 @@ public class TableService {
                     result.foldPercent(), result.checkCallPercent(), result.raisePercent(),
                     callAmount > 0 ? "跟注" : "过牌", result.summary(),
                     "基于随机范围模拟和底池赔率的近似 GTO 参考，不是完整求解器结果。");
+        });
+    }
+
+    public TableViews.TableView pause(UUID tableId, UUID playerId, UUID token, boolean paused) {
+        return withTable(tableId, table -> {
+            table.authenticate(playerId, token);
+            table.pause(playerId, paused);
+            publish(tableId);
+            return TableViews.TableView.from(table, playerId);
         });
     }
 
@@ -474,7 +485,14 @@ public class TableService {
                     if (table.expireTurn(now)) finishUpdate(table);
                     return null;
                 });
-                if (turn != null) playAiTurn(table, turn);
+                // Bound bursts so one large hand cannot monopolize the scheduler.
+                long deadline = System.nanoTime() + 200_000_000L;
+                while (turn != null) {
+                    playAiTurn(table, turn);
+                    if (System.nanoTime() >= deadline) break;
+                    turn = table.access(() -> tables.get(table.id()) == table && table.fastForward()
+                            && table.aiReady(Instant.now()) ? captureAiTurn(table) : null);
+                }
             } catch (RuntimeException exception) {
                 log.error("Failed to advance turn for table {}", table.id(), exception);
             }
@@ -485,17 +503,17 @@ public class TableService {
         table.settleDepartingDebts();
         var updates = seatUpdates(table);
         // Legacy JSON has no table checkpoint. Keep the seats intact if writing it fails.
-        if (!accounts.durableTables()) accounts.saveSeats(updates);
+        if (!accounts.durableTables(table)) accounts.saveSeats(updates);
         var departed = table.removeLeavingPlayers();
         boolean closed = table.players().stream().noneMatch(player -> !player.ai());
         if (!closed) table.advanceVersion();
-        if (accounts.durableTables()) checkpoint(table, updates, closed);
+        if (accounts.durableTables(table)) checkpoint(table, updates, closed);
         departed.forEach(player -> releaseSeat(table, player));
         if (closed) {
             tables.remove(table.id(), table);
             table.players().forEach(player -> lastEmotes.remove(player.id()));
             messaging.convertAndSend("/topic/tables/" + table.id(), new TableViews.TableEvent(table.id(), -1));
-        } else {
+        } else if (!table.fastForward() || table.currentPlayer() == null || table.paused()) {
             broadcast(table);
         }
     }
@@ -565,7 +583,7 @@ public class TableService {
         try {
             accounts.saveSeats(updates, table, closed);
         } catch (RuntimeException failure) {
-            if (accounts.durableTables()) {
+            if (accounts.durableTables(table)) {
                 // Revert the unacknowledged command, including joins and seat reservations.
                 var previous = accounts.checkpoint(table.id());
                 accountTables.entrySet().removeIf(entry -> entry.getValue().equals(table.id())
