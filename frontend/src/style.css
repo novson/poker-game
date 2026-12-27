@@ -1122,7 +1122,7 @@ input[aria-invalid="true"] { border-color: #b97164; }
 
 .room-tools .plan-toggle { white-space:nowrap; min-height:34px; margin:0; }
 .leave-panel.chip-plan { left:auto; right:12px; max-height:calc(100dvh - 86px); overflow:auto; }
-.chip-plan input { width:100%; margin-top:6px; font-size:16px; }
+.chip-plan button[aria-pressed="true"] { outline:2px solid var(--gold-1); outline-offset:1px; }
 .chip-notice { color:var(--gold-1); }
 @media (max-width:600px) {
   .room-tools:has(.plan-toggle) .connection { display:none; }

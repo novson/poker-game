@@ -734,7 +734,7 @@ public final class PokerTable {
         switch (action) {
             case CANCEL -> p.plan(null);
             case CASH_OUT -> p.plan(new PlayerState.ChipPlan(action, maxBuyIn));
-            case TOP_UP -> {
+            case TOP_UP, ADJUST -> {
                 if (target == null || target < minBuyIn || target > maxBuyIn)
                     throw new IllegalArgumentException("目标筹码应在 " + minBuyIn + "–" + maxBuyIn + " 之间");
                 p.plan(new PlayerState.ChipPlan(action, target));
@@ -758,6 +758,17 @@ public final class PokerTable {
                 int excess = p.chips() - maxBuyIn;
                 if (excess > 0) p.cashOut(excess);
                 p.reportChips(excess > 0 ? "已回收 " + excess + " 至备用" : "未超过上限，无需回收");
+            } else if (plan != null && plan.action() == PlayerState.PlanAction.ADJUST) {
+                int target = plan.target();
+                if (p.chips() > target) {
+                    int excess = p.chips() - target;
+                    p.cashOut(excess);
+                    p.reportChips("已回收 " + excess + " 至备用");
+                } else if (p.chips() < target) {
+                    if (!fundStack(p, target)) p.reportChips("余额不足，未补到预约目标");
+                } else {
+                    p.reportChips("已达到目标，无需调整");
+                }
             } else if (plan != null) {
                 if (p.chips() >= plan.target()) p.reportChips("已达到目标，无需补码");
                 else if (!fundStack(p, plan.target())) p.reportChips("余额不足，未补到预约目标");
@@ -1284,7 +1295,8 @@ public final class PokerTable {
         for (PlayerState squid : squids) {
             // 有多个收款人时一次追加全部缺口，追加带入不计作本手盈利。
             boolean plannedTopUp = squid.chipPlan() != null
-                    && squid.chipPlan().action() == PlayerState.PlanAction.TOP_UP;
+                    && (squid.chipPlan().action() == PlayerState.PlanAction.TOP_UP
+                        || squid.chipPlan().action() == PlayerState.PlanAction.ADJUST);
             if (!squid.ai() && (!privateTable || plannedTopUp)) {
                 long shortage = (long) penalty * recipients.size() - squid.totalChips();
                 int extra = (int) Math.min(Math.max(0L, shortage), squid.walletChips());

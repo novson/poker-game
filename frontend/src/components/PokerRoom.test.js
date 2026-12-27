@@ -585,24 +585,31 @@ it('offers one exact cash-out only above the table cap', async () => {
   expect(chipCalls).toEqual([{ type: 'CASH_OUT', amount: 710 }])
 })
 
-it('uses the table defaults and sends only a one-hand plan during play', async () => {
+it('offers two preset plans and cancels by clicking the selected one again', async () => {
   const table = reactive(tableWith([seat('me', 'Alice', 900), seat('bob', 'Bob', 1500)],
     { phase: 'FLOP', minBuyIn: 600, defaultBuyIn: 1500, maxBuyIn: 2500 }))
   mountRoom(table)
   root.querySelector('.plan-toggle').click()
   await nextTick()
-  const field = root.querySelector('.chip-plan input')
-  expect([field.min, field.value, field.max]).toEqual(['600', '1500', '2500'])
-  field.value = '2300'
-  field.dispatchEvent(new Event('input', { bubbles: true }))
-  await nextTick()
-  root.querySelector('.chip-plan .gold').click()
-  expect(chipPlans).toEqual([{ action: 'TOP_UP', target: 2300, handNumber: 1 }])
+  expect(root.querySelector('.chip-plan input')).toBeNull()
+  const buttons = [...root.querySelectorAll('.chip-plan > button')]
+  expect(buttons.map(button => button.textContent.trim())).toEqual(['预约到 600', '预约到 2500'])
+  buttons[0].click()
+  expect(chipPlans).toEqual([{ action: 'TOP_UP', target: 600, handNumber: 1 }])
   expect(chipCalls).toEqual([])
-  table.players[0].chipPlan = chipPlans[0]
+
+  root.querySelector('.plan-toggle').click()
+  await nextTick()
+  root.querySelectorAll('.chip-plan > button')[1].click()
+  expect(chipPlans[1]).toEqual({ action: 'ADJUST', target: 2500, handNumber: 1 })
+
+  table.players[0].chipPlan = { action: 'ADJUST', target: 2500 }
   await nextTick()
   root.querySelector('.plan-toggle').click()
   await nextTick()
-  root.querySelector('.chip-plan > button:last-child').click()
-  expect(chipPlans[1].action).toBe('CANCEL')
+  const selected = root.querySelectorAll('.chip-plan > button')[1]
+  expect(selected.textContent.trim()).toBe('已预约到 2500')
+  expect(selected.getAttribute('aria-pressed')).toBe('true')
+  selected.click()
+  expect(chipPlans[2]).toEqual({ action: 'CANCEL', target: null, handNumber: 1 })
 })

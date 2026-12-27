@@ -122,7 +122,9 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - `win()` 直接加桌上（不算钱包；`seatUpdates` 和 `saveSeats` 在两局之间把 `goldChips()` 写回账号）。
 - `topUp/cashOut` 只在两局之间（`ensureBetweenHands`）可调、只在桌上 ↔ 比赛备用之间转，且桌上不能跌破 `minBuyIn`；
   手动补码只能使用备用，回收金额必须等于桌上超过 maxBuyIn 的部分。
-- 局中可预约补到目标或回收到上限，手数必须一致，后一次预约替换前一次。
+- 局中可预约本手结算后调整筹码，手数必须一致，后一次预约替换前一次。牌桌「预约筹码」面板只给两个预设按钮：
+  「预约到 minBuyIn」（`TOP_UP`，只补不回收）和「预约到 maxBuyIn」（`ADJUST`，低于目标补、高于目标回收差额到目标）。
+  再点一次已预约的按钮 = 取消预约（`CANCEL`）。
   结算时先处理离桌赔付，再执行一次预约。朋友局实际参赛者桌上归零时自动补至 minBuyIn。
   预约补码与归零补码优先用备用，不足部分从钱包追加并计入累计带入。余额不足时不做部分划转。
 - **追加带入** `PokerTable.rebuy(playerId, amount)`：局间从钱包再拿一笔进比赛备用，`totalBuyIn += amount`。
@@ -285,7 +287,7 @@ B=http://localhost:8080          # 以下所有示例的基点
 | POST | `/api/tables/{id}/chips/top-up` | `playerId+token+amount` | 桌上补码（比赛备用 → 桌上），只能两局之间 |
 | POST | `/api/tables/{id}/chips/rebuy` | `playerId+token+amount` | 追加带入（钱包 → 比赛备用），累计带入同步加，只能两局之间 |
 | POST | `/api/tables/{id}/chips/cash-out` | `playerId+token` | 回收超出最高带入的部分至备用 |
-| POST | `/api/tables/{id}/chips/plan` | `playerId+token` | 本手预约，传 handNumber 和 action（TOP_UP 另传 target、CASH_OUT 或 CANCEL） |
+| POST | `/api/tables/{id}/chips/plan` | `playerId+token` | 本手预约，传 handNumber 和 action（TOP_UP/ADJUST 另传 target、CASH_OUT 或 CANCEL） |
 | POST | `/api/tables/{id}/emotes` | `playerId+token` | 发送快捷语音、表情或定向道具 |
 | POST | `/api/tables/{id}/show-cards` | `playerId+token` | 获胜者主动亮出底牌（**仅本手赢家**，弃牌获胜时牌局会保留 5 秒） |
 | POST | `/api/tables/{id}/settlement` | `playerId+token` | 本局试算开关（**仅创建人**），打开后所有人可见 |

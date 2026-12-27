@@ -219,16 +219,17 @@ const topUpMaxHint = computed(() => {
 })
 const cashExcess = computed(() => Math.max(0, (me.value?.chips || 0) - props.table.maxBuyIn))
 const planOpen = ref(false)
-const planTarget = ref(null)
-const validTarget = computed(() => Number.isInteger(planTarget.value)
-  && planTarget.value >= props.table.minBuyIn && planTarget.value <= props.table.maxBuyIn)
 function togglePlan() {
-  planTarget.value = me.value?.chipPlan?.action === 'TOP_UP' ? me.value.chipPlan.target : props.table.defaultBuyIn
   planOpen.value = !planOpen.value
 }
-function submitPlan(action) {
-  if (betweenHands.value || props.busy || !props.connected || (action === 'TOP_UP' && !validTarget.value)) return
-  emit('plan-chips', { action, target: action === 'TOP_UP' ? planTarget.value : null, handNumber: props.table.handNumber })
+function planMatches(action, target) {
+  return me.value?.chipPlan?.action === action && me.value?.chipPlan?.target === target
+}
+function submitPlan(action, target = null) {
+  if (betweenHands.value || props.busy || !props.connected) return
+  // 再点一次已预约的档位 = 取消预约
+  const next = planMatches(action, target) ? 'CANCEL' : action
+  emit('plan-chips', { action: next, target: next === 'CANCEL' ? null : target, handNumber: props.table.handNumber })
   planOpen.value = false
 }
 watch(() => [props.table.handNumber, betweenHands.value], () => { planOpen.value = false })
@@ -759,14 +760,16 @@ onBeforeUnmount(() => {
 
     <section v-if="planOpen && !betweenHands && !tournament && me && !me.leaving" class="leave-panel chip-plan" aria-label="预约筹码">
       <header><strong>本手结束后调整</strong><button type="button" aria-label="关闭预约" @click="planOpen = false">×</button></header>
-      <p v-if="me.chipPlan">已预约{{ me.chipPlan.action === 'TOP_UP' ? '补到' : '回收到' }} {{ me.chipPlan.target }}</p>
-      <label>目标筹码（{{ table.minBuyIn }}–{{ table.maxBuyIn }}）
-        <input v-model.number="planTarget" type="number" inputmode="numeric" step="1" :min="table.minBuyIn" :max="table.maxBuyIn" />
-      </label>
-      <p><template v-if="table.squid">先结清鱿鱼罚金，再调整筹码。</template>结算后低于目标才补码，先用备用，不足部分从钱包追加。<template v-if="!table.privateTable">输光时至少尝试补到 {{ table.minBuyIn }}。</template></p>
-      <button class="gold" :disabled="busy || !connected || !validTarget" @click="submitPlan('TOP_UP')">预约补到 {{ planTarget }}</button>
-      <button class="ghost-button" :disabled="busy || !connected" @click="submitPlan('CASH_OUT')">超出时回收到 {{ table.maxBuyIn }}</button>
-      <button v-if="me.chipPlan" class="ghost-button" :disabled="busy || !connected" @click="submitPlan('CANCEL')">取消预约</button>
+      <button class="gold" :class="{ active: planMatches('TOP_UP', table.minBuyIn) }"
+        :aria-pressed="planMatches('TOP_UP', table.minBuyIn)" :disabled="busy || !connected"
+        @click="submitPlan('TOP_UP', table.minBuyIn)">
+        {{ planMatches('TOP_UP', table.minBuyIn) ? '已预约到' : '预约到' }} {{ table.minBuyIn }}
+      </button>
+      <button class="ghost-button" :class="{ active: planMatches('ADJUST', table.maxBuyIn) }"
+        :aria-pressed="planMatches('ADJUST', table.maxBuyIn)" :disabled="busy || !connected"
+        @click="submitPlan('ADJUST', table.maxBuyIn)">
+        {{ planMatches('ADJUST', table.maxBuyIn) ? '已预约到' : '预约到' }} {{ table.maxBuyIn }}
+      </button>
     </section>
     <Standings ref="standings" :table="table" :viewer="playerId" />
     <section v-if="leavePanelOpen" class="leave-panel" aria-label="离桌选项">

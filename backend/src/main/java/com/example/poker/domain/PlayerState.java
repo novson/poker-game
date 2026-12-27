@@ -35,7 +35,7 @@ public final class PlayerState {
     private int totalBuyIn;
     /** 钱包里没带上桌的金币（只有自己看得到）。AI 恒为 0。 */
     private int walletChips;
-    public enum PlanAction { TOP_UP, CASH_OUT, CANCEL }
+    public enum PlanAction { TOP_UP, CASH_OUT, ADJUST, CANCEL }
     public record ChipPlan(PlanAction action, int target) {}
     private ChipPlan chipPlan;
     private String chipNotice;

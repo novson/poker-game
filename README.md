@@ -175,7 +175,7 @@ Jenkins 地址必须能被 GitHub 公网访问并具有有效 HTTPS 证书。若
 | POST | `/api/tables/{id}/actions` | 执行下注动作 |
 | POST | `/api/tables/{id}/chips/top-up` | 桌上补码 |
 | POST | `/api/tables/{id}/chips/cash-out` | 一键回收超出最高带入的筹码至备用 |
-| POST | `/api/tables/{id}/chips/plan` | 本手结束后补到指定金额或回收到最高带入，可取消 |
+| POST | `/api/tables/{id}/chips/plan` | 本手结束后按目标调整筹码（TOP_UP 只补、ADJUST 补或回收），可取消 |
 | POST | `/api/tables/{id}/emotes` | 发送快捷语音、表情或定向道具（道具需传 targetPlayerId） |
 | POST | `/api/accounts` | 创建长期账号 |
 | POST | `/api/accounts/login` | 用昵称 + 跨设备登录码登录 |

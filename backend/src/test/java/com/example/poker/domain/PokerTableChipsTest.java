@@ -54,6 +54,29 @@ class PokerTableChipsTest {
     }
 
     @Test
+    void adjustPlanTopsUpBelowTargetAndCashesOutAboveIt() {
+        var table = new PokerTable(UUID.randomUUID(), "Friends", 2, 9000, 600, 1500, 2500, 10, 20, false);
+        var alice = table.join("Alice", 1500);
+        var bob = table.join("Bob", 5000);
+        table.topUp(bob.id(), 1000);
+        table.start(alice.id());
+        assertThatThrownBy(() -> table.planChips(alice.id(), 1, PlayerState.PlanAction.ADJUST, 2501))
+                .isInstanceOf(IllegalArgumentException.class);
+        table.planChips(alice.id(), 1, PlayerState.PlanAction.ADJUST, 2500);
+        table.planChips(bob.id(), 1, PlayerState.PlanAction.ADJUST, 2500);
+        table.act(alice.id(), ActionType.FOLD, null);
+        table.settleChipPlans();
+        // Alice 桌上 1,490 < 2,500：补到目标（备用不足部分从钱包追加）
+        assertThat(alice.chips()).isEqualTo(2500);
+        assertThat(alice.reserveChips()).isZero();
+        assertThat(alice.totalBuyIn()).isEqualTo(2510);
+        assertThat(table.handNet(alice)).isEqualTo(-10);
+        // Bob 桌上 2,510 > 2,500：把多出的 10 回收到备用
+        assertThat(bob.chips()).isEqualTo(2500);
+        assertThat(bob.reserveChips()).isEqualTo(2510);
+    }
+
+    @Test
     void refillsOnlyAfterThePotIsAwardedAndNeverCreatesChips() {
         for (int bankroll : new int[]{1900, 3000, 9000}) {
             var cards = java.util.List.of(
