@@ -161,3 +161,25 @@ it('skips folded-hand reveals, restores the final-table river and cancels it on 
   expect(river.step.value).toBe('')
   expect(river.display.value.tournament.paused).toBe(true)
 })
+
+it('reveals two boards in order, excluding the first river from the second equity calculation', async () => {
+  const end = allIn(4)
+  end.lastHand.boards = [board, [...board.slice(0,4),'2♣']]
+  end.lastHand.awards = [{ pool:0, run:1, playerId:'a', amount:250 }, { pool:0, run:2, playerId:'b', amount:250 }]
+  live.value = { ...snapshot(4), runVote:{ canVote:true } }
+  await nextTick()
+  live.value = end
+  await nextTick()
+  expect(river.display.value.runVote).toBeNull()
+  expect(river.display.value.runBoards.map(b => b.length)).toEqual([4,4])
+  expect(river.display.value.duel.total).toBe(44)
+  expect(river.display.value.runAwards).toEqual([])
+  await vi.advanceTimersByTimeAsync(2250)
+  expect(river.display.value.runBoards.map(b => b.length)).toEqual([5,4])
+  expect(river.display.value.duel.total).toBe(43)
+  expect(river.display.value.runAwards).toEqual([end.lastHand.awards[0]])
+  expect(river.display.value.lastHand).toBeNull()
+  await vi.advanceTimersByTimeAsync(2250)
+  expect(river.display.value.lastHand.boards).toEqual(end.lastHand.boards)
+  expect(river.comeback.value).toBeNull()
+})

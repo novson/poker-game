@@ -182,6 +182,15 @@ public class TableService {
                                          Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
                                          AiProfile profile, boolean enhancedAnimations, Tournament.Format format,
                                          boolean autoClose) {
+        return create(tableName, nickname, accountId, accountToken, maxPlayers, privateTable, aiPlayers, buyIn,
+                squidGame, squidMarkerCount, squidPenaltyBigBlinds, profile, enhancedAnimations, format, autoClose, true);
+    }
+
+    public TableViews.SessionView create(String tableName, String nickname, UUID accountId, UUID accountToken,
+                                         Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
+                                         Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
+                                         AiProfile profile, boolean enhancedAnimations, Tournament.Format format,
+                                         boolean autoClose, boolean runTwice) {
         int seats = maxPlayers == null ? (format == null ? 6 : 9) : maxPlayers;
         if (format == Tournament.Format.MAIN_900 && seats != 9)
             throw new IllegalArgumentException("900 人主赛使用九人桌");
@@ -213,6 +222,7 @@ public class TableService {
         if (format != null) table.configureTournament(format);
         table.configureAnimations(enhancedAnimations);
         table.configureAutoClose(autoClose);
+        table.configureRunTwice(runTwice);
         if (isPrivate) table.configureAi(profile);
         PlayerState player = seat(table, nickname, accountId, accountToken, format == null ? buyIn : Integer.valueOf(format.stack));
         try {
@@ -350,6 +360,14 @@ public class TableService {
             }
             table.start(playerId);
             finishUpdate(table);
+            return tableView(table, playerId);
+        });
+    }
+
+    public TableViews.TableView vote(UUID tableId, UUID playerId, UUID token, long hand, boolean agree) {
+        return withTable(tableId, table -> {
+            table.authenticate(playerId, token);
+            if (table.vote(playerId, hand, agree)) finishUpdate(table);
             return tableView(table, playerId);
         });
     }

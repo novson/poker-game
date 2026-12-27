@@ -32,7 +32,7 @@ public class TableController {
         return service.create(request.tableName(), request.nickname(), request.accountId(), request.accountToken(),
                 request.maxPlayers(), request.privateTable(), request.aiPlayers(), request.buyIn(),
                 request.squidGame(), request.squidMarkerCount(), request.squidPenaltyBigBlinds(), request.aiProfile(), !Boolean.FALSE.equals(request.enhancedAnimations()), request.tournament(),
-                !Boolean.FALSE.equals(request.autoClose()));
+                !Boolean.FALSE.equals(request.autoClose()), !Boolean.FALSE.equals(request.runTwice()));
     }
 
     @PostMapping("/{tableId}/join")
@@ -92,6 +92,11 @@ public class TableController {
     public TableViews.TableView act(@PathVariable UUID tableId, @Valid @RequestBody Requests.PlayerAction request) {
         return service.act(tableId, request.playerId(), request.reconnectToken(),
                 request.type(), request.raiseTo());
+    }
+
+    @PostMapping("/{tableId}/run-vote")
+    public TableViews.TableView vote(@PathVariable UUID tableId, @Valid @RequestBody Requests.RunVote request) {
+        return service.vote(tableId, request.playerId(), request.reconnectToken(), request.handNumber(), request.agree());
     }
 
     @PostMapping("/{tableId}/show-cards")

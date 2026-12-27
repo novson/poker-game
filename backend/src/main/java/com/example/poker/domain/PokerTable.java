@@ -142,11 +142,21 @@ public final class PokerTable {
     // Only public events from the most recently completed hand go to seated participants.
     public record HandEvent(String street, String text, int pot) {}
     // Pool 0 is the main pot. A return of unmatched chips is not a contested win.
-    public record PotAward(int pool, UUID playerId, String nickname, int amount, boolean refund) {}
+    public record PotAward(int pool, UUID playerId, String nickname, int amount, boolean refund, int run) {
+        public PotAward(int pool, UUID playerId, String nickname, int amount, boolean refund) {
+            this(pool, playerId, nickname, amount, refund, 0);
+        }
+    }
 
     public record HandReview(long handNumber, List<HandEvent> events, int pot, String result,
-                             Integer runoutFrom, List<UUID> contenders, List<PotAward> awards) {
+                             Integer runoutFrom, List<UUID> contenders, List<PotAward> awards,
+                             List<List<String>> boards) {
+        public HandReview(long hand, List<HandEvent> events, int pot, String result, Integer from,
+                          List<UUID> contenders, List<PotAward> awards) {
+            this(hand, events, pot, result, from, contenders, awards, List.of());
+        }
         public HandReview {
+            boards = boards == null ? List.of() : boards.stream().map(List::copyOf).toList();
             events = List.copyOf(events);
             contenders = contenders == null ? List.of() : List.copyOf(contenders);
             awards = awards == null ? List.of() : List.copyOf(awards);
@@ -198,6 +208,40 @@ public final class PokerTable {
     }
 
     private boolean settlementOpen;
+
+    // A vote freezes the current street. The deck cursor never advances before consent.
+    private boolean runTwice;
+    private long voteUntil;
+    private final Set<UUID> votes = new HashSet<>();
+    public record VoteView(long deadline, int pot, int agreed, int required, boolean canVote) {}
+
+    public void configureRunTwice(boolean enabled) { runTwice = enabled && !privateTable; }
+    public boolean runTwice() { return runTwice; }
+
+    private int matchedPot() {
+        var bets = players.stream().map(PlayerState::handBet).sorted(Comparator.reverseOrder()).toList();
+        return pot - (bets.get(0) - bets.get(1));
+    }
+
+    public VoteView voteView(UUID viewer) {
+        if (voteUntil == 0) return null;
+        var eligible = contenders();
+        if (eligible.stream().noneMatch(p -> p.id().equals(viewer))) return null;
+        return new VoteView(voteUntil, matchedPot(), votes.size(), eligible.size(), !votes.contains(viewer));
+    }
+
+    public synchronized boolean vote(UUID viewer, long hand, boolean agree) {
+        if (handNumber != hand) throw new IllegalStateException("牌局已变化");
+        if (voteUntil == 0) return false; // concurrent rejection or retry
+        if (!isContender(requirePlayer(viewer))) throw new IllegalStateException("本手没有投票资格");
+        if (clock.millis() >= voteUntil) {
+            runOutBoard(false);
+            return true;
+        }
+        if (!votes.add(viewer)) return false;
+        if (!agree || votes.size() == contenders().size()) runOutBoard(agree);
+        return true;
+    }
 
     // ===== 鱿鱼游戏 =====
     /** 是否开启鱿鱼游戏。 */
@@ -374,6 +418,10 @@ public final class PokerTable {
     }
 
     public synchronized boolean expireTurn(Instant now) {
+        if (voteUntil != 0 && now.toEpochMilli() >= voteUntil) {
+            runOutBoard(false);
+            return true;
+        }
         PlayerState player = currentPlayer();
         if (player == null || player.ai() || player.status() != PlayerStatus.ACTIVE
                 || turnStartedAt == null || now.toEpochMilli() < actionDeadlineEpochMillis()) return false;
@@ -954,10 +1002,16 @@ public final class PokerTable {
             showdown(null);
             return;
         }
-        int previousBoardSize = communityCards.size();
+        if (activePlayers().size() < 2) {
+            if (runTwice && contenders().size() >= 2 && matchedPot() > 60L * bigBlind) {
+                setCurrentTurnSeat(-1);
+                voteUntil = clock.millis() + 5_000;
+                message = "等待未弃牌玩家决定是否跑两次";
+            } else runOutBoard(false);
+            return;
+        }
         dealNextStreet();
-        if (activePlayers().size() < 2) runOutBoard(previousBoardSize);
-        else setCurrentTurnSeat(nextActionSeat(dealerSeat));
+        setCurrentTurnSeat(nextActionSeat(dealerSeat));
     }
 
     private void dealNextStreet() {
@@ -987,74 +1041,125 @@ public final class PokerTable {
         recordEvent(String.join(" ", communityCards.stream().map(Card::toString).toList()));
     }
 
-    private void runOutBoard(int previousBoardSize) {
+    private void runOutBoard(boolean twice) {
+        voteUntil = 0;
+        votes.clear();
+        int from = communityCards.size();
+        GamePhase start = phase;
+        if (twice) recordEvent("全员同意跑两次 · 第一次");
         while (phase != GamePhase.RIVER) dealNextStreet();
-        showdown(previousBoardSize);
+        if (!twice) {
+            showdown(from);
+            return;
+        }
+        var first = List.copyOf(communityCards);
+        communityCards.subList(from, 5).clear();
+        phase = start;
+        recordEvent("第二次");
+        while (phase != GamePhase.RIVER) dealNextStreet();
+        var second = List.copyOf(communityCards);
+        communityCards.clear();
+        communityCards.addAll(first);
+        showdown(from, List.of(first, second));
     }
 
     private void showdown(Integer runoutFrom) {
-        // 真摊牌比过牌了，按规矩亮出还在局里的玩家的底牌
-        comparedShowdown = true;
-        List<PlayerState> contenders = contenders();
-        Map<PlayerState, HandValue> values = new HashMap<>();
-        for (PlayerState player : contenders) values.put(player, evaluate(player));
-
-        List<Integer> levels = players.stream().map(PlayerState::handBet).filter(value -> value > 0)
-                .distinct().sorted().toList();
-        List<String> results = new ArrayList<>();
-        List<PotAward> awards = new ArrayList<>();
-        int previous = 0;
-        int potIndex = 0;
-        PlayerState mainWinner = null;
-        for (int level : levels) {
-            List<PlayerState> contributors = players.stream().filter(player -> player.handBet() >= level).toList();
-            int amount = (level - previous) * contributors.size() + (previous == 0 ? antePot : 0);
-            List<PlayerState> eligible = contributors.stream().filter(this::isContender).toList();
-            if (eligible.isEmpty() || (isTournament() && contributors.size() == 1)) {
-                int refund = level - previous;
-                for (PlayerState player : contributors) {
-                    player.win(refund);
-                    awards.add(new PotAward(potIndex, player.id(), player.nickname(), refund, true));
-                }
-            } else {
-                HandValue best = eligible.stream().map(values::get).max(HandValue::compareTo).orElseThrow();
-                List<PlayerState> winners = eligible.stream().filter(player -> values.get(player).compareTo(best) == 0).toList();
-                awardPot(winners, amount, potIndex, contributors.size() == 1, awards);
-                winners.forEach(player -> {
-                    showdownWinnerIds.add(player.id());
-                    showdownBestCards.computeIfAbsent(player.id(), ignored -> bestFive(player));
-                    handResults.merge(player.id(), winners.size() == 1 ? "WIN" : "TIE",
-                            (previousResult, nextResult) -> "WIN".equals(previousResult)
-                                    || "WIN".equals(nextResult) ? "WIN" : "TIE");
-                });
-                String label = potIndex == 0 ? "主池" : "边池 " + potIndex;
-                // 只有唯一赢下主池的人才拿鱿鱼标记；主池平分、只赢边池都不算
-                if (potIndex == 0 && winners.size() == 1) mainWinner = winners.get(0);
-                potIndex++;
-                String names = winners.stream().map(PlayerState::nickname).reduce((a, b) -> a + "、" + b).orElse("");
-                results.add(names + " 以" + best.category().label() + "赢得" + label + " " + amount);
-            }
-            previous = level;
-        }
-        // 边池和退回的未跟注筹码也可用于赔付。所有底池派完后才可以动用钱包。
-        if (mainWinner != null) grantSquidMarker(mainWinner);
-        message = String.join("；", results);
-        finishHand(runoutFrom, contenders.stream().map(PlayerState::id).toList(), awards);
+        showdown(runoutFrom, List.of(communityCards));
     }
 
-    private HandValue evaluate(PlayerState player) {
-        List<Card> seven = new ArrayList<>(communityCards);
-        seven.addAll(player.holeCards());
-        return HandEvaluator.bestOf(seven);
+    private void showdown(Integer runoutFrom, List<List<Card>> boards) {
+        comparedShowdown = true;
+        var contenders = contenders();
+        boolean twice = boards.size() == 2;
+        var scores = boards.stream().map(board -> {
+            Map<PlayerState, HandValue> values = new HashMap<>();
+            for (var player : contenders) {
+                var cards = new ArrayList<>(board);
+                cards.addAll(player.holeCards());
+                values.put(player, HandEvaluator.bestOf(cards));
+            }
+            return values;
+        }).toList();
+
+        // Folded bets contribute to the pool but cannot create extra splits of the same pool.
+        List<Integer> levels = players.stream().filter(p -> !twice || isContender(p))
+                .map(PlayerState::handBet).filter(value -> value > 0).distinct().sorted().toList();
+        List<String> results = new ArrayList<>();
+        List<PotAward> awards = new ArrayList<>();
+        Map<PlayerState, Integer> mainShares = new HashMap<>();
+        int previous = 0;
+        int potIndex = 0;
+        for (int level : levels) {
+            int floor = previous;
+            int amount = players.stream().mapToInt(p -> Math.max(0, Math.min(level, p.handBet()) - floor)).sum()
+                    + (floor == 0 ? antePot : 0);
+            var contributors = players.stream().filter(p -> p.handBet() >= level).toList();
+            var eligible = contributors.stream().filter(this::isContender).toList();
+            previous = level;
+            if (eligible.isEmpty() || (!twice && contributors.size() == 1)) {
+                for (var player : contributors) {
+                    int refund = level - floor;
+                    player.win(refund);
+                    awards.add(new PotAward(potIndex, player.id(), player.nickname(), refund, true));
+                    if (!isTournament() && !eligible.isEmpty())
+                        results.add(player.nickname() + " 退回未跟注筹码（边池 " + potIndex + " " + refund + "）");
+                }
+                continue;
+            }
+            if (twice && level == levels.get(levels.size() - 1)) {
+                int refund = pot - matchedPot();
+                if (refund > 0) {
+                    var player = contributors.get(0);
+                    player.win(refund);
+                    awards.add(new PotAward(potIndex, player.id(), player.nickname(), refund, true));
+                    amount -= refund;
+                }
+            }
+            if (amount == 0) continue;
+            String label = potIndex == 0 ? "主池" : "边池 " + potIndex;
+            for (int i = 0; i < boards.size(); i++) {
+                var values = scores.get(i);
+                HandValue best = eligible.stream().map(values::get).max(HandValue::compareTo).orElseThrow();
+                var winners = eligible.stream().filter(p -> values.get(p).compareTo(best) == 0).toList();
+                int paid = twice ? amount / 2 + (i == 0 ? amount % 2 : 0) : amount;
+                if (paid == 0) continue;
+                int run = twice ? i + 1 : 0;
+                awardPot(winners, paid, potIndex, run, awards);
+                for (var player : winners) {
+                    // LCM(1..9) makes every tie exact, independent of odd-chip assignment.
+                    if (potIndex == 0) mainShares.merge(player, 2520 / winners.size(), Integer::sum);
+                    showdownWinnerIds.add(player.id());
+                    if (!twice) showdownBestCards.computeIfAbsent(player.id(), ignored -> bestFive(player));
+                    if (!twice) handResults.merge(player.id(), winners.size() == 1 ? "WIN" : "TIE",
+                            (a,b) -> "WIN".equals(a) || "WIN".equals(b) ? "WIN" : "TIE");
+                }
+                String names = String.join("、", winners.stream().map(PlayerState::nickname).toList());
+                results.add((twice ? "第" + run + "次 " : "") + names + " 以" + best.category().label() + "赢得" + label + " " + paid);
+            }
+            potIndex++;
+        }
+        // A split hand is one account result. Compare before squid penalties and rebuys.
+        if (twice) {
+            for (var player : contenders) {
+                int net = handNet(player);
+                handResults.put(player.id(), net > 0 ? "WIN" : net == 0 ? "TIE" : "LOSS");
+            }
+        }
+        int max = mainShares.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        var leaders = contenders.stream().filter(p -> mainShares.getOrDefault(p, 0) == max).toList();
+        if (leaders.size() == 1) grantSquidMarker(leaders.get(0));
+        message = String.join("；", results);
+        finishHand(runoutFrom, contenders.stream().map(PlayerState::id).toList(), awards,
+                twice ? boards.stream().map(b -> b.stream().map(Card::toString).toList()).toList() : List.of());
     }
 
     private List<Card> bestFive(PlayerState player) {
-        List<Card> seven = new ArrayList<>(communityCards);
-        seven.addAll(player.holeCards());
-        return HandEvaluator.bestFive(seven);
+        var cards = new ArrayList<>(communityCards);
+        cards.addAll(player.holeCards());
+        return HandEvaluator.bestFive(cards);
     }
 
-    private void awardPot(List<PlayerState> winners, int amount, int pool, boolean refund, List<PotAward> awards) {
+    private void awardPot(List<PlayerState> winners, int amount, int pool, int run, List<PotAward> awards) {
         List<PlayerState> ordered = winners.stream().sorted(Comparator.comparingInt(player ->
                 Math.floorMod(player.seat() - dealerSeat - 1, maxPlayers))).toList();
         int share = amount / ordered.size();
@@ -1063,7 +1168,7 @@ public final class PokerTable {
             PlayerState recipient = ordered.get(index);
             int paid = share + (index < remainder ? 1 : 0);
             recipient.win(paid);
-            awards.add(new PotAward(pool, recipient.id(), recipient.nickname(), paid, refund));
+            awards.add(new PotAward(pool, recipient.id(), recipient.nickname(), paid, false, run));
         }
     }
 
@@ -1089,22 +1194,23 @@ public final class PokerTable {
         var awards = new ArrayList<PotAward>();
         awards.add(new PotAward(0, winner.id(), winner.nickname(), won, false));
         if (refund > 0) awards.add(new PotAward(1, winner.id(), winner.nickname(), refund, true));
-        finishHand(null, List.of(), awards);
+        finishHand(null, List.of(), awards, List.of());
     }
 
-    private void finishHand(Integer runoutFrom, List<UUID> contenders, List<PotAward> awards) {
+    private void finishHand(Integer runoutFrom, List<UUID> contenders, List<PotAward> awards, List<List<String>> boards) {
         reviewParticipants.clear();
         // Eliminated tournament spectators still get the public action log.
         players.stream().filter(player -> player.holeCards().size() == 2 || (isTournament() && !player.ai()))
                 .forEach(player -> reviewParticipants.add(player.id()));
         // The final pot and tournament highlights exclude uncalled chips. Awards still reconcile every chip.
-        int contested = isTournament() ? pot - awards.stream().filter(PotAward::refund)
+        int contested = isTournament() || !boards.isEmpty() ? pot - awards.stream().filter(PotAward::refund)
                 .mapToInt(PotAward::amount).sum() : pot;
-        lastHand = new HandReview(handNumber, handEvents, contested, message, runoutFrom, contenders, awards);
+        lastHand = new HandReview(handNumber, handEvents, contested, message, runoutFrom, contenders, awards, boards);
         for (var p : players) {
             if (p.holeCards().size() != 2) continue;
             int collected = awards.stream().filter(a -> !a.refund() && a.playerId().equals(p.id()))
                     .mapToInt(PotAward::amount).sum();
+            if (!boards.isEmpty() && !"WIN".equals(handResults.get(p.id()))) collected = 0;
             p.form().finish(p.status() == PlayerStatus.FOLDED, p.status() == PlayerStatus.ALL_IN,
                     collected, handStartingTotals.get(p.id()), p.chips());
         }
@@ -1117,9 +1223,8 @@ public final class PokerTable {
         // 鱿鱼提示拼到结果消息后面
         flushSquidNotice();
         chipSettlementPending = !isTournament();
-        // 不管是真摊牌还是别人全弃了，都留 5 秒让人看清楚结果，
-        // 「开始下一局」不该立刻把刚结束的牌面顶掉。
-        showdownHoldUntil = clock.instant().toEpochMilli() + (fastForward() ? 600 : SHOWDOWN_HOLD_MILLIS);
+        // 两轮动画最长 8 秒，另外留 2 秒看结果。
+        showdownHoldUntil = clock.instant().toEpochMilli() + (fastForward() ? 600 : boards.isEmpty() ? SHOWDOWN_HOLD_MILLIS : 10_000);
     }
 
     // ===== 鱿鱼游戏核心 =====

@@ -29,6 +29,31 @@ class SqliteRecoveryTest {
     }
 
     @Test
+    void runVoteKeepsDeadlineAndPrivateResponsesAcrossRestart() {
+        var service = tables(open());
+        var a = service.create("Friends", "Alice", 2, false, 0);
+        var id = a.table().id();
+        var b = service.join(id, "Bob");
+        service.start(id, a.playerId(), a.reconnectToken());
+        service.act(id, a.playerId(), a.reconnectToken(), ActionType.ALL_IN, null);
+        var vote = service.act(id, b.playerId(), b.reconnectToken(), ActionType.CALL, null).runVote();
+        assertThat(vote.canVote()).isTrue();
+        assertThatThrownBy(() -> service.vote(id, a.playerId(), b.reconnectToken(), 1, true))
+                .hasMessageContaining("重连凭证无效");
+        service.vote(id, a.playerId(), a.reconnectToken(), 1, true);
+        var restored = tables(open());
+        var mine = restored.get(id, a.playerId(), a.reconnectToken()).runVote();
+        assertThat(mine.canVote()).isFalse();
+        assertThat(mine.agreed()).isOne();
+        assertThat(mine.deadline()).isEqualTo(vote.deadline());
+        var end = restored.vote(id, b.playerId(), b.reconnectToken(), 1, true);
+        assertThat(end.lastHand().boards()).hasSize(2);
+        var again = tables(open()).get(id, a.playerId(), a.reconnectToken());
+        assertThat(again.lastHand()).isEqualTo(end.lastHand());
+        assertThat(again.runVote()).isNull();
+    }
+
+    @Test
     void cancellationSurvivesRecoveryAndOnlyTheOwnerCanManuallyStartTheSameHand() {
         var service = tables(open());
         var host = service.create("Friends", "Alice", 2, false, 0);

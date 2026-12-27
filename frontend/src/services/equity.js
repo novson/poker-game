@@ -2,10 +2,10 @@ import { deck, encode, score } from './showdown'
 
 // Only the visible board and the contenders' exposed hole cards are dead cards.
 // In particular, never exclude the next street, burns or a folded viewer's hand.
-export function equity(players, board) {
+export function equity(players, board, dead = []) {
   if (![0,3,4].includes(board.length) || players.length < 2 || players.length > 9 ||
       players.some(p => p.status === 'FOLDED' || p.cards?.length !== 2)) return null
-  const known = encode([...board, ...players.flatMap(p => p.cards)])
+  const known = encode([...board, ...players.flatMap(p => p.cards), ...dead])
   if (!known) return null
   const remaining = deck.map((_,i) => i).filter(i => !known.includes(i))
   const hands = players.map((_,i) => {

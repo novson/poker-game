@@ -83,7 +83,9 @@ export const api = {
   emote: (tableId, playerId, reconnectToken, emoteId, targetPlayerId) => request(`/api/tables/${tableId}/emotes`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, emoteId, targetPlayerId })
   }),
-  // 无人争抢获胜时底牌默认不公开，获胜者可以自己决定亮出来
+  runVote: (tableId, playerId, reconnectToken, handNumber, agree) => request(`/api/tables/${tableId}/run-vote`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, handNumber, agree })
+  }),
   showCards: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}/show-cards`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken })
   }),

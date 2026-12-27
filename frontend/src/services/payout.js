@@ -1,5 +1,6 @@
 export function poolName(award) {
-  return award.refund ? '退回' : award.pool ? '边池 ' + award.pool : '主池'
+  const label = award.refund ? '退回' : award.pool ? '边池 ' + award.pool : '主池'
+  return award.run ? '第' + award.run + '次 · ' + label : label
 }
 
 export function currentAwards(table) {

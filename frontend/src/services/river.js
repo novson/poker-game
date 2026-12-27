@@ -10,7 +10,7 @@ function turnScore(board, player) {
 }
 
 export function comebackWinner(table) {
-  if (table.phase !== 'SHOWDOWN' || table.communityCards.length !== 5) return null
+  if (table.lastHand?.boards?.length || table.phase !== 'SHOWDOWN' || table.communityCards.length !== 5) return null
   const shown = table.players.filter(p => p.status !== 'FOLDED' && p.cards.length === 2 && !p.cards.includes('??'))
   const main = table.lastHand?.handNumber === table.handNumber &&
     table.lastHand?.awards?.filter(a => a.pool === 0 && !a.refund)
@@ -34,6 +34,7 @@ function beforePayout(player, now) {
 export function useRiver(table, online) {
   const step = ref('')
   const count = ref(0)
+  const run = ref(0)
   const comeback = ref(null)
   const duel = ref(null)
   const timers = new Set()
@@ -48,6 +49,7 @@ export function useRiver(table, online) {
     timers.clear()
     step.value = ''
     comeback.value = null
+    run.value = 0
     before = null
     duel.value = null
   }
@@ -84,6 +86,26 @@ export function useRiver(table, online) {
     if (shown && shown.every(p => before.players.some(oldPlayer => oldPlayer.id === p.id))) {
       // Start where betting closed, even if the previous poll missed a street.
       const start = Math.max(first, now.lastHand.runoutFrom)
+      if (now.lastHand.boards?.length === 2) {
+        const boards = now.lastHand.boards
+        const lead = start === 0 ? 1800 : start === 3 ? 900 : 0
+        function play(index) {
+          run.value = index + 1
+          const dead = index ? boards[0].slice(start) : []
+          function show(n) {
+            count.value = n
+            step.value = n === 4 ? 'cover' : 'runout'
+            duel.value = equity(shown, boards[index].slice(0, n), dead)
+          }
+          show(start)
+          if (!start) after(900, () => show(3))
+          if (lead) after(lead, () => show(4))
+          after(lead + 1300, () => { step.value = 'face' })
+          after(lead + 2200, index ? finish : () => play(1))
+        }
+        play(0)
+        return
+      }
       function reveal(n) {
         count.value = n
         step.value = n === 4 ? 'cover' : 'runout'
@@ -110,6 +132,9 @@ export function useRiver(table, online) {
     if (!step.value) return presentation(now)
     const ended = now.phase === 'SHOWDOWN'
     const base = ended ? before : now
+    const visible = step.value === 'face' ? 5 : count.value
+    const boards = run.value ? now.lastHand.boards.map((cards, i) => cards.slice(0,
+      i + 1 < run.value ? 5 : i + 1 === run.value ? visible : now.lastHand.runoutFrom)) : null
     return {
       ...base,
       ...(ended ? {
@@ -122,11 +147,15 @@ export function useRiver(table, online) {
         }), pots: [],
         pot: now.lastHand?.pot ?? before.pot, actionDeadline: 0, currentBet: 0, lastAiAction: null
       } : {}),
+      runVote: null,
+      runBoards: boards,
+      activeRun: run.value,
+      runAwards: boards ? now.lastHand.awards.filter(a => a.run && boards[a.run-1].length === 5) : [],
       duel: duel.value,
       phaseLabel: duel.value && step.value !== 'face' ? ({0:'翻牌前',3:'翻牌',4:'转牌'})[count.value]
         : step.value === 'runout' ? '发牌' : '河牌',
       message: step.value === 'runout' ? '依次揭晓公共牌' : '河牌揭晓',
-      communityCards: now.communityCards.slice(0, step.value === 'face' ? 5 : count.value),
+      communityCards: boards?.[run.value-1] ?? now.communityCards.slice(0, visible),
       myHandCategory: null
     }
   })

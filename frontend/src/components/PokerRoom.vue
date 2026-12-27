@@ -7,6 +7,8 @@ import TableSocial from './TableSocial.vue'
 import { persona } from '../services/social'
 import ChipStack from './ChipStack.vue'
 import RiverChallenge from './RiverChallenge.vue'
+import RunVote from './RunVote.vue'
+import RunBoards from './RunBoards.vue'
 import EquityPanel from './EquityPanel.vue'
 import { reversal } from '../services/equity'
 import { currentAwards, payoutMessage, payoutSummary, poolName } from '../services/payout'
@@ -36,7 +38,7 @@ const props = defineProps({
   connected: Boolean,
   refreshing: Boolean
 })
-const emit = defineEmits(['pause', 'skip-river', 'action', 'chips', 'plan-chips', 'rebuy', 'start', 'cancel-auto-start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
+const emit = defineEmits(['run-vote', 'pause', 'skip-river', 'action', 'chips', 'plan-chips', 'rebuy', 'start', 'cancel-auto-start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
 const leavePanelOpen = ref(false)
 const standings = ref(null)
 const tournament = computed(() => props.table.tournament)
@@ -66,7 +68,27 @@ function quickRaise(option) {
 }
 const reversalBadge = computed(() => reversal(props.table, props.comeback))
 const ownPayout = computed(() => payoutSummary(props.table, me.value))
-const comparisons = computed(() => showdownRows(props.table))
+const runs = computed(() => props.table.runBoards || (props.table.phase === 'SHOWDOWN' &&
+  props.table.lastHand?.handNumber === props.table.handNumber && props.table.lastHand.boards?.length === 2
+  ? props.table.lastHand.boards : null))
+const autoVote = ref(false)
+const autoKey = computed(() => `run-twice:${props.table.id}:${props.playerId}`)
+watch(autoKey, key => {
+  try { autoVote.value = localStorage.getItem(key) === 'yes' } catch { autoVote.value = false }
+}, { immediate:true })
+function saveVotePreference() {
+  try {
+    if (autoVote.value) localStorage.setItem(autoKey.value, 'yes')
+    else localStorage.removeItem(autoKey.value)
+  } catch { /* This session still remembers the choice. */ }
+}
+const runResult = computed(() => {
+  const winners = currentAwards(props.table).filter(a => !a.pool && !a.refund && a.run)
+  if (winners.length === 2 && winners[0].playerId === winners[1].playerId)
+    return (winners[0].playerId === props.playerId ? '你' : winners[0].nickname) + ' · 主池双杀'
+  return winners.length === 2 ? '主池各赢一次' : '主池分账'
+})
+const comparisons = computed(() => runs.value ? [] : showdownRows(props.table))
 const challengePlayers = computed(() => props.table.players.filter(p =>
   props.table.lastHand?.contenders?.includes(p.id)))
 const canChallenge = computed(() => props.table.phase === 'SHOWDOWN' &&
@@ -665,6 +687,9 @@ onBeforeUnmount(() => {
     'strategy-open': !betweenHands && strategyExpanded,
     'custom-raise-open': myTurn && customRaiseExpanded
   }" @pointerdown="unlockAudio(); dismissTray($event)" @keydown.esc="leavePanelOpen = false">
+    <RunVote v-if="table.runVote" :key="handKey" :vote="table.runVote" :hand="table.handNumber"
+      :now="actionNow" :ready="connected && !busy" :automatic="autoVote"
+      @vote="(hand, agree) => emit('run-vote', hand, agree)" />
     <dialog ref="allInDialog" class="poker-dialog" aria-labelledby="all-in-title">
       <h2 id="all-in-title">{{ callAmount >= me?.chips ? '确认全押跟注？' : '确认全押？' }}</h2>
       <p>再投入 <strong>{{ me?.chips }}</strong>，本轮累计 {{ maxRaiseTo(table, me) }}。桌上剩余 0。</p>
@@ -684,6 +709,8 @@ onBeforeUnmount(() => {
         <strong class="compare-reason">{{ verdict }}</strong>
         <ShowdownHands :rows="comparisons" :viewer="playerId" />
       </template>
+      <RunBoards v-if="table.lastHand.boards?.length === 2" review :boards="table.lastHand.boards"
+        :awards="table.lastHand.awards" :viewer="playerId" />
       <p v-if="ownPayout" class="own-payout">你本手收回 {{ ownPayout.received }} · 净 {{ ownPayout.net }}<template v-if="table.squid">（不含鱿鱼赔付）</template></p>
       <p><strong>底池 {{ table.lastHand.pot }}</strong><template v-if="!table.lastHand.awards?.length"> · {{ table.lastHand.result }}</template></p>
       <div v-if="table.lastHand.awards?.length" class="pot-awards" aria-label="派彩明细">
@@ -801,6 +828,10 @@ onBeforeUnmount(() => {
         <label>我的头像（本机）<select v-model="portrait"><option v-for="(text,key) in portraits" :key="key" :value="key">{{ text }}</option></select></label>
         <label>快捷加注<select v-model="quickConfirm"><option value="direct">直接加注</option><option value="preview">预览后确认</option></select></label>
       </div>
+      <label v-if="table.runTwice" class="sound-toggle">
+        <span><strong>本桌始终同意跑两次</strong><small>全押后有效底池超过 60 BB 时自动同意</small></span>
+        <input v-model="autoVote" type="checkbox" @change="saveVotePreference" />
+      </label>
       <label class="sound-toggle">
         <span><strong>背景音乐</strong><small :class="{ playing: musicStatus === '正在播放' }">{{ musicStatus || '轻柔牌桌氛围音乐' }}</small></span>
         <input v-model="musicEnabled" type="checkbox" @change="toggleMusic" />
@@ -896,8 +927,15 @@ onBeforeUnmount(() => {
           <span><i>♠</i> RIVER ROOM <i>♦</i></span>
           <small>NO LIMIT · {{ table.smallBlind }}/{{ table.bigBlind }}</small>
         </div>
-        <div class="board">
-          <div class="community-cards">
+        <div class="board" :class="{ 'double-board':runs }">
+          <template v-if="runs">
+            <RunBoards :boards="runs" :awards="table.runAwards || table.lastHand.awards" :active="table.activeRun"
+              :step="riverStep" :viewer="playerId" />
+            <button v-if="riverStep" type="button" class="run-skip" @click="emit('skip-river')">
+              第 {{ table.activeRun }} 次 · 跳过 ›
+            </button>
+          </template>
+          <div v-else class="community-cards">
             <span v-if="ringSpeech" role="status" class="ring-speech">{{ ringSpeech }}</span>
             <PlayingCard v-for="(card, index) in table.communityCards"
               :key="`${table.handNumber}-${card}-${index}`"
@@ -919,7 +957,7 @@ onBeforeUnmount(() => {
           <div class="board-summary">
             <ChipStack v-if="table.enhancedAnimations" :amount="settledPot ?? table.pot" :blind="table.bigBlind" />
             <div class="pot" :class="{ collecting: chipFlights.length }">{{ potLabel }} <strong>{{ potAmount }}</strong></div>
-            <span v-if="table.myHandCategory && !verdict" class="my-hand" aria-label="我的当前牌型">{{ table.myHandCategory }}</span>
+            <span v-if="table.myHandCategory && !verdict && !runs" class="my-hand" aria-label="我的当前牌型">{{ table.myHandCategory }}</span>
           </div>
           <div v-if="table.pots?.length > 1" class="side-pots">
             <span v-for="(amount, index) in table.pots" :key="index">{{ index ? `边池 ${index}` : '主池' }} {{ amount }}</span>
@@ -1025,7 +1063,11 @@ onBeforeUnmount(() => {
     </section>
 
     <section v-if="betweenHands && me && (!tournament || verdict || place)" class="bankroll-bar">
-      <button v-if="verdict && settledPot != null" class="verdict" type="button" @click="reviewDialog.showModal()">
+      <button v-if="runs && settledPot != null" class="verdict" type="button" @click="reviewDialog.showModal()">
+        <span class="verdict-name">跑两次<small v-if="ownPayout">你净 {{ ownPayout.net }}</small></span>
+        <strong>{{ runResult }}</strong><small>分池 ›</small>
+      </button>
+      <button v-else-if="verdict && settledPot != null" class="verdict" type="button" @click="reviewDialog.showModal()">
         <span class="verdict-name">{{ comparisons[0].id === playerId ? '你' : comparisons[0].name }}<small v-if="ownPayout">你净 {{ ownPayout.net }}</small></span>
         <strong>{{ verdict }}</strong><small>比牌 ›</small>
       </button>
@@ -1162,3 +1204,9 @@ onBeforeUnmount(() => {
     </section>
   </main>
 </template>
+
+<style scoped>
+.board.double-board { gap:3px; }
+.double-board .board-summary { font-size:11px; }
+.run-skip { border:1px solid #e8c66a88; background:#092a21; padding:2px 10px; min-height:24px; font-size:11px; color:#ffdd94; border-radius:20px; }
+</style>

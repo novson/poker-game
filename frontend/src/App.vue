@@ -38,6 +38,7 @@ const tableName = ref('周末牌局')
 const maxPlayers = ref(6)
 const privateTable = ref(false)
 const autoClose = ref(true)
+const runTwice = ref(true)
 const format = ref('')
 const racing = computed(() => privateTable.value && Boolean(format.value))
 const largeEvent = computed(() => format.value === 'MAIN_900')
@@ -394,6 +395,7 @@ async function createTable() {
     maxPlayers: maxPlayers.value,
     privateTable: privateTable.value,
     autoClose: !privateTable.value && autoClose.value,
+    runTwice: !privateTable.value && runTwice.value,
     aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
     aiPlayers: racing.value ? maxPlayers.value - 1 : privateTable.value ? aiPlayers.value : 0,
     tournament: racing.value ? format.value : undefined,
@@ -585,6 +587,10 @@ async function start(manual, handNumber) {
 
 async function settle(open) {
   await updateTable((id, viewer, token) => api.settle(id, viewer, token, open))
+}
+
+async function runVote(hand, agree) {
+  await updateTable((id, viewer, token) => api.runVote(id, viewer, token, hand, agree), true)
 }
 
 async function showCards() {
@@ -826,7 +832,7 @@ onBeforeUnmount(() => {
   <PokerRoom ref="room" v-if="table" :table="display" :player-id="playerId" :advice="step ? null : advice"
     :river-step="step" :comeback="comeback" @skip-river="finish"
     :busy="busy" :connected="connected && tableSynced" :refreshing="refreshing"
-    @pause="pauseRace" @action="action" @chips="adjustChips" @plan-chips="planChips" @rebuy="rebuy" @start="start" @cancel-auto-start="cancelAutoStart" @emote="sendEmote" @leave="leave" @choose-ai="chooseAiTable" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
+    @pause="pauseRace" @action="action" @chips="adjustChips" @plan-chips="planChips" @rebuy="rebuy" @start="start" @cancel-auto-start="cancelAutoStart" @emote="sendEmote" @leave="leave" @choose-ai="chooseAiTable" @settle-leave="settleLeave" @settle="settle" @run-vote="runVote" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
   <main v-else class="lobby-shell">
     <nav class="brand">
       <div class="brand-lockup">
@@ -915,6 +921,10 @@ onBeforeUnmount(() => {
           <label v-if="!racing" class="squid-toggle"><input v-model="squidGame" type="checkbox" />鱿鱼游戏
             <small v-if="squidGame">{{ squidMarkerCount }} 个标记 · 罚金每人 {{ squidPenaltyBigBlinds }} BB</small>
           </label>
+          <label v-if="!privateTable" class="run-twice-toggle">
+            <input v-model="runTwice" type="checkbox" />
+            <span>允许跑两次<small>全押后有效底池超过 60 BB（{{ tableSettings.bigBlind * 60 }}），5 秒内全员同意才双发。</small></span>
+          </label>
           <label v-if="!privateTable" class="auto-close-toggle">
             <input v-model="autoClose" type="checkbox" />
             <span>建桌 12 小时后自动结算并删桌<small>到期时若正在对局，打完当前手再结算。</small></span>
@@ -928,7 +938,7 @@ onBeforeUnmount(() => {
             <div v-if="squidGame && !racing" class="squid-options">
               <label>鱿鱼标记数量<input v-model.number="squidMarkerCount" type="number" min="2" max="60" step="1" required /></label>
               <label>罚金（每个 BB）<input v-model.number="squidPenaltyBigBlinds" type="number" min="1" max="100" step="1" required /></label>
-              <p>唯一赢下主池的玩家拿 1 个标记；标记发完后没有标记的人当鱿鱼，赔付给每个有标记的玩家各 {{ squidPenaltyBigBlinds }} 个 BB（AI 座位同样参与）。</p>
+              <p>主池份额唯一最高者拿 1 个标记，跑两次时合并计算。标记发完后没有标记的人当鱿鱼，赔付给每个有标记的玩家各 {{ squidPenaltyBigBlinds }} 个 BB（AI 座位同样参与）。</p>
             </div>
             <p v-if="!racing">比赛带入从账号金币里锁定，预约补码时若备用不足，会从钱包追加差额。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前账号金币 {{ availableBalance }}。</p>
           </div>

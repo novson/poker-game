@@ -109,7 +109,7 @@ export function useTableMotion(props, stage) {
       focusAfter(wait + 410 * pools.at(-1) + 1250, null)
     }
     for (let i = first; i < now.board; i++) {
-      if (skipped || (i === 4 && props.riverStep)) continue
+      if (props.table.runBoards || skipped || (i === 4 && props.riverStep)) continue
       const origin = i < 3 ? { x: hub.x, y: hub.y - 28 } : { x: hub.x + 35, y: hub.y - 8 }
       flip(board[i], origin, boardDelay(i), boardDuration(i))
     }
@@ -145,7 +145,7 @@ export function useTableMotion(props, stage) {
       const payments = awards.filter(a => a.playerId === p.id)
       const start = wait + 510
       for (const award of payments) {
-        trail(layer, hub, center(chip), null, start + award.pool * 410, poolName(award) + ' +' + award.amount)
+        trail(layer, hub, center(chip), null, start + award.pool * 410 + (award.run === 2 ? 580 : 0), poolName(award) + ' +' + award.amount)
       }
       if (p.winner) {
         const delay = start + (payments[0]?.pool || 0) * 410

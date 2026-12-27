@@ -92,6 +92,7 @@ public final class TableViews {
                             boolean settlementOpen, boolean canSettle, SettlementView settlement,
                             SquidView squid, PokerTable.AiAction lastAiAction, PokerTable.HandReview lastHand, AiProfile aiProfile,
                             String myHandCategory, boolean enhancedAnimations, Tournament.View tournament,
+                            boolean runTwice, PokerTable.VoteView runVote,
                             // 服务端当前时刻（epoch ms）。客户端用它校准自己的时钟，
                             // 否则客户端时钟不准时行动倒计时与结果保留窗口都会算错。
                             long serverTime) {
@@ -153,7 +154,8 @@ public final class TableViews {
                     table.settlementOpen() ? SettlementView.from(table.settlementPlan()) : null,
                     squidView(table), table.lastAiAction(), table.lastHandFor(viewerId),
                     table.privateTable() ? table.aiProfile() : null,
-                    viewerCategory(table, viewerId), table.enhancedAnimations(), table.tournamentView(), System.currentTimeMillis());
+                    viewerCategory(table, viewerId), table.enhancedAnimations(), table.tournamentView(),
+                    table.runTwice(), table.voteView(viewerId), System.currentTimeMillis());
         }
 
         private static SquidView squidView(PokerTable table) {
