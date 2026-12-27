@@ -14,7 +14,7 @@ import java.util.function.Supplier;
 
 public final class PokerTable {
     private static final int ACTION_TIME_SECONDS = 25;
-    /** 无人争抢获胜后结果画面保留多久，给获胜者留出「亮不亮牌」的时间。 */
+    /** 每手结束后结果画面保留多久，给玩家留出「亮不亮牌」的时间。 */
     private static final long SHOWDOWN_HOLD_MILLIS = 5_000L;
 
     private final UUID id;
@@ -431,26 +431,30 @@ public final class PokerTable {
     /** 摊牌后结果画面的保留截止时刻（毫秒）：这之前不显示「开始下一局」，0 表示不保留。 */
     public long showdownHoldUntilEpochMillis() { return showdownHoldUntil; }
 
-    /**
-     * 本手获胜者此刻能不能亮牌：还在摊牌、已经获胜、牌还没亮出去，
-     * 且**不是真摊牌比过牌**（比过牌的底牌本来就公开了，再亮一次没意义）。
-     */
-    public boolean canShowCards(UUID playerId) {
-        return !paused() && phase == GamePhase.SHOWDOWN && !comparedShowdown
-                && showdownWinnerIds.contains(playerId)
-                && !revealedPlayerIds.contains(playerId);
+    public boolean automaticallyShown(PlayerState player) {
+        return phase == GamePhase.SHOWDOWN && comparedShowdown && player.status() != PlayerStatus.FOLDED;
     }
 
-    /** 本手获胜者主动亮牌，亮出后所有人都能看到。 */
+    /** 朋友桌允许弃牌者主动亮牌，私人 AI 桌沿用无人争抢赢家规则。 */
+    private boolean eligibleToShow(PlayerState player) {
+        return !paused() && phase == GamePhase.SHOWDOWN && player.holeCards().size() == 2
+                && !automaticallyShown(player)
+                && (!privateTable || (!comparedShowdown && showdownWinnerIds.contains(player.id())));
+    }
+
+    public boolean canShowCards(UUID playerId) {
+        return !revealedPlayerIds.contains(playerId) && players.stream()
+                .anyMatch(player -> player.id().equals(playerId) && eligibleToShow(player));
+    }
+
     public synchronized void showCards(UUID playerId, UUID reconnectToken) {
         requireRunning();
-        authenticate(playerId, reconnectToken);
+        PlayerState player = authenticate(playerId, reconnectToken);
         if (phase != GamePhase.SHOWDOWN) throw new IllegalStateException("当前没有可以展示的牌局");
-        if (!showdownWinnerIds.contains(playerId)) throw new IllegalStateException("只有本手获胜者可以展示底牌");
-        if (comparedShowdown) throw new IllegalStateException("本手已经摊牌比过牌，底牌已经公开");
+        if (automaticallyShown(player)) throw new IllegalStateException("本手已经摊牌比过牌，底牌已经公开");
+        if (!eligibleToShow(player)) throw new IllegalStateException("当前没有可展示的底牌");
         if (revealedPlayerIds.add(playerId)) {
-            PlayerState winner = requirePlayer(playerId);
-            message = winner.nickname() + " 亮出了底牌";
+            message = player.nickname() + " 亮出了底牌";
         }
     }
     public int handStartingTotal(UUID playerId) {

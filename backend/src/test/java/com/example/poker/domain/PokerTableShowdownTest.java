@@ -94,9 +94,9 @@ class PokerTableShowdownTest {
         // 输了的人看不到赢家的底牌，赢家自己看得见
         assertThat(cardsSeenBy(table, winner.id(), loser.id())).containsOnly("??");
         assertThat(cardsSeenBy(table, winner.id(), winner.id())).doesNotContain("??");
-        // 获胜者可以亮牌，其他人不行
+        // 朋友桌两人可各自决定是否亮牌
         assertThat(table.canShowCards(winner.id())).isTrue();
-        assertThat(table.canShowCards(loser.id())).isFalse();
+        assertThat(table.canShowCards(loser.id())).isTrue();
     }
 
     @Test
@@ -141,16 +141,40 @@ class PokerTableShowdownTest {
     }
 
     @Test
-    void refusesToRevealCardsForAnyoneButTheWinner() {
-        PlayerState alice = table.join("Alice");
-        PlayerState bob = table.join("Bob");
-        table.start(alice.id());
-        PlayerState winner = foldToAnUncontestedWin();
-        PlayerState loser = winner.id().equals(alice.id()) ? bob : alice;
+    void foldedPlayerMayShowAfterOthersCompareButNeverDuringPlay() {
+        PlayerState owner = table.join("Alice");
+        table.join("Bob");
+        table.join("Carol");
+        table.start(owner.id());
+        PlayerState folded = table.currentPlayer();
+        table.act(folded.id(), ActionType.FOLD, null);
+        assertThatThrownBy(() -> table.showCards(folded.id(), folded.reconnectToken()))
+                .isInstanceOf(IllegalStateException.class);
+        PlayerState viewer = table.currentPlayer();
+        table.act(viewer.id(), ActionType.ALL_IN, null);
+        table.act(table.currentPlayer().id(), ActionType.CALL, null);
 
-        assertThatThrownBy(() -> table.showCards(loser.id(), loser.reconnectToken()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("只有本手获胜者可以展示底牌");
+        assertThat(table.comparedShowdown()).isTrue();
+        assertThat(table.canShowCards(viewer.id())).isFalse();
+        assertThat(table.canShowCards(folded.id())).isTrue();
+        assertThat(cardsSeenBy(table, folded.id(), viewer.id())).containsOnly("??");
+        table.showCards(folded.id(), folded.reconnectToken());
+        assertThat(cardsSeenBy(table, folded.id(), viewer.id())).doesNotContain("??");
+        assertThat(table.canShowCards(folded.id())).isFalse();
+        assertThat(table.showdownWinner(folded.id())).isFalse();
+    }
+
+    @Test
+    void privateTableStillRestrictsRevealsToTheWinner() {
+        PokerTable ai = new PokerTable(UUID.randomUUID(), "AI", 2, 1000, 10, 20, true);
+        PlayerState owner = ai.join("Alice");
+        ai.join("Bob");
+        ai.start(owner.id());
+        PlayerState folded = ai.currentPlayer();
+        ai.act(folded.id(), ActionType.FOLD, null);
+        assertThat(ai.canShowCards(folded.id())).isFalse();
+        assertThatThrownBy(() -> ai.showCards(folded.id(), folded.reconnectToken()))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

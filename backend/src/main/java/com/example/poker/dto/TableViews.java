@@ -118,7 +118,7 @@ public final class TableViews {
                 // 自己永远看得见；主动亮牌的人公开；真摊牌比过牌才自动亮（无人争抢获胜不替赢家亮）
                 boolean visible = player.id().equals(viewerId)
                         || table.revealed(player.id())
-                        || (showdown && table.comparedShowdown() && !"FOLDED".equals(player.status().name()));
+                        || table.automaticallyShown(player);
                 List<String> cards = visible ? player.holeCards().stream().map(Card::toString).toList()
                         : player.holeCards().stream().map(card -> "??").toList();
                 return new PlayerView(player.id(), player.nickname(),

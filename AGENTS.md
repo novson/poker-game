@@ -151,8 +151,8 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - **底牌可见性**（`TableViews.TableView.from()`）：自己永远看得见；`revealed()` 为 true 的人公开；
   只有 `phase == SHOWDOWN && comparedShowdown && status != FOLDED` 才自动亮。
   所以**无人争抢获胜时不替赢家亮牌**。
-- **主动亮牌**：`PokerTable.canShowCards(playerId)` = SHOWDOWN ∧ 未真摊牌比牌 ∧ 是本手赢家 ∧ 还没亮过；
-  `showCards(playerId, token)` 校验 token，非赢家抛 `IllegalStateException`。亮牌后写进
+- **主动亮牌**：朋友桌每手结束后，仍持有两张未公开底牌的人均可自愿亮牌，包括弃牌者。私人桌仅限无人争抢的赢家。
+  `showCards(playerId, token)` 校验 token，无权亮牌时抛 `IllegalStateException`。亮牌后写进
   `revealedPlayerIds`，所有人立即可见，`canShowCards` 随之变 false。`start()` 时清空。
 - **5 秒保留窗口**：`finishHand()` 统一记 `showdownHoldUntil = now + 5s`（真摊牌和无人争抢都走这里）
   并下发 `showdownHoldUntil`。这段时间内前端不渲染「开始下一局」按钮；公开桌创建人从本手结束
@@ -487,7 +487,7 @@ curl "$B/api/tables/$TABLE_ID?playerId=$PID&reconnectToken=$RT"
 }
 ```
 
-> - **`cards` 对他人永远是 `"??"`**（除非赢家主动亮牌，或真摊牌比过牌且未弃牌）。这是防作弊的核心，前端必须按 `'??'` 渲染背面。
+> - **`cards` 对他人永远是 `"??"`**（除非本人主动亮牌，或真摊牌比过牌且未弃牌）。这是防作弊的核心，前端必须按 `'??'` 渲染背面。
 > - **`pots[0]` 是主池**；长度 > 1 才存在边池，UI 才显示"边池 1…"。
 > - **`version` 单调递增**，客户端用它丢弃过期响应（见 §5）。
 
@@ -625,7 +625,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 | `players[].status` | SITTING/ACTIVE/ALL_IN/FOLDED/OUT |
 | `players[].winner` / `bestCards` | SHOWDOWN 时赢家标记 + 5 张最优组合（无人争抢获胜时 `bestCards` 为空） |
 | `showdownHoldUntil` | 每手结束后保留牌局的截止毫秒时间戳（真摊牌和无人争抢都有；无窗口时为 0） |
-| `canShowCards` | 当前 viewer 是不是「还没亮牌的本手赢家」，决定要不要渲染亮牌按钮 |
+| `canShowCards` | 当前 viewer 是否有权主动亮牌，决定要不要渲染亮牌按钮 |
 | `isOwner` | 当前 viewer 是不是牌桌创建人；公开桌的「开始下一局」只给 TA（见 §3.3.3） |
 | `players[].leaving` | 已预约本手结束后离桌；不能自动开下一局 |
 | `players[].timedOut` | 本手曾超时，AI 桌暂停自动下一局，手动开局后重置 |
@@ -676,7 +676,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 - 公开桌的比牌摊牌与可主动亮牌场景共用同一时间线；`canShowCards` 只控制亮牌按钮，不影响下一局计时。
 - 倒计时可用「取消倒计时」中止（公开桌在后 5 秒按钮出现时才能取消）；10 秒自动开始**不弹补码确认**（同私人桌的自动逻辑）。
 
-- **无人争抢获胜的亮牌**：`table.canShowCards` 为 true 时 `PokerRoom` 在控制面板渲染「亮出我的底牌」，点击 `emit('show-cards')` → `App.showCards()` → `api.showCards()`。服务端亮牌后重新下发 `canShowCards=false`，按钮自动消失。
+- **本手结束后的主动亮牌**：`table.canShowCards` 为 true 时 `PokerRoom` 在控制面板渲染「亮出我的底牌」，点击 `emit('show-cards')` → `App.showCards()` → `api.showCards()`。服务端亮牌后重新下发 `canShowCards=false`，按钮自动消失。
 - **结果保留 5 秒**：`rules.showdownHoldRemaining(table, now)` 返回剩余毫秒（已过期为 0）。`PokerRoom` 用
   `holdSeconds` 控制按钮：前 5 秒不渲染「开始下一局」，后 5 秒显示。公开桌的 10 秒倒计时从本手结束
   立即启动，保留期结束只改变按钮可见性，**不能重置倒计时**；私人桌仍由

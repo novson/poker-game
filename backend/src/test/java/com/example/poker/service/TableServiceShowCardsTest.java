@@ -27,7 +27,7 @@ class TableServiceShowCardsTest {
     }
 
     @Test
-    void onlyTheUncontestedWinnerDecidesWhetherToShowTheCards() {
+    void friendsIndependentlyDecideWhetherToShowTheirOwnCards() {
         PokerSettings settings = new PokerSettings((Path) null);
         AccountService accounts = new AccountService(new ObjectMapper().findAndRegisterModules(), settings,
                 directory.resolve("accounts.json"));
@@ -44,14 +44,22 @@ class TableServiceShowCardsTest {
 
         TableViews.TableView bobBefore = service.get(id, bob.playerId(), bob.reconnectToken());
         assertThat(bobBefore.phase()).isEqualTo(com.example.poker.domain.GamePhase.SHOWDOWN);
-        assertThat(bobBefore.canShowCards()).isFalse();
+        assertThat(bobBefore.canShowCards()).isTrue();
         assertThat(cardsOf(bobBefore, alice.playerId())).containsOnly("??");
-        // 牌局会多保留 5 秒，给赢家决定要不要亮牌
+        // 牌局会多保留 5 秒，给玩家决定要不要亮牌
         assertThat(bobBefore.showdownHoldUntil()).isGreaterThan(System.currentTimeMillis());
 
-        // 输了的人不能替赢家亮牌
-        assertThatThrownBy(() -> service.showCards(id, bob.playerId(), bob.reconnectToken()))
-                .hasMessageContaining("只有本手获胜者可以展示底牌");
+        assertThatThrownBy(() -> service.showCards(id, alice.playerId(), bob.reconnectToken()))
+                .hasMessageContaining("重连凭证无效");
+        var bobShown = service.showCards(id, bob.playerId(), bob.reconnectToken());
+        assertThat(cardsOf(bobShown, alice.playerId())).containsOnly("??");
+        var aliceBefore = service.get(id, alice.playerId(), alice.reconnectToken());
+        assertThat(cardsOf(aliceBefore, bob.playerId())).isEqualTo(cardsOf(bobShown, bob.playerId()));
+        assertThat(aliceBefore.canShowCards()).isTrue();
+        var late = service.join(id, "Carol");
+        assertThat(late.table().canShowCards()).isFalse();
+        assertThatThrownBy(() -> service.showCards(id, late.playerId(), late.reconnectToken()))
+                .isInstanceOf(IllegalStateException.class);
 
         TableViews.TableView revealed = service.showCards(id, alice.playerId(), alice.reconnectToken());
         assertThat(revealed.canShowCards()).isFalse();

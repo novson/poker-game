@@ -931,7 +931,7 @@ input[aria-invalid="true"] { border-color: #b97164; }
 .leave-panel header button { border:0; background:transparent; color:var(--ink-2); font-size:24px; }
 .leave-panel p { margin:0; color:var(--ink-2); font-size:13px; line-height:1.7; }
 .leave-panel > button { min-height:44px; }
-.seat.folded .hole-cards { opacity:.25; }
+.seat.folded .hole-cards:not(.visible) { opacity:.25; }
 .seat.folded .player-chip { opacity:.65; }
 .player-state { color:var(--ink-2); font-size:10px; }
 .toast { display:flex; align-items:center; gap:12px; cursor:auto; }

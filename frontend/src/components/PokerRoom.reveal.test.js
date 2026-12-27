@@ -46,8 +46,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('弃牌获胜后的亮牌', () => {
-  it('offers the reveal button only to the uncontested winner', async () => {
+describe('每手结束后主动亮牌', () => {
+  it('uses the server reveal permission on private tables', async () => {
     mountRoom(tableWith({ canShowCards: false }))
     await nextTick()
     expect(root.querySelector('.reveal-button')).toBeNull()
@@ -59,6 +59,19 @@ describe('弃牌获胜后的亮牌', () => {
     expect(button).not.toBeNull()
     expect(button.textContent).toContain('亮出我的底牌')
     expect(root.querySelector('.reveal-controls').textContent).toContain('只有你点头')
+  })
+
+  it('lets a folded friend show and displays revealed folded cards clearly', async () => {
+    mountRoom(tableWith({ privateTable: false, canShowCards: true, players: [
+      seat('me', 'Alice', 2600, { status: 'FOLDED', cards: ['As', 'Kd'] }),
+      seat('bob', 'Bob', 1400, { seat: 1, status: 'FOLDED', cards: ['2s', '3d'] }),
+      seat('eve', 'Eve', 2000, { seat: 2, winner: true, cards: ['??', '??'] })
+    ] }))
+    await nextTick()
+    expect(root.querySelector('.reveal-controls').textContent).not.toContain('其他人都弃牌')
+    expect(root.querySelector('.seat.folded:not(.mine) .hole-cards.visible')).not.toBeNull()
+    root.querySelector('.reveal-button').click()
+    expect(revealCalls).toEqual([true])
   })
 
   it('asks the server to reveal the hole cards', async () => {

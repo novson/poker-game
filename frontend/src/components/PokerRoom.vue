@@ -595,7 +595,7 @@ function holeCardHighlighted(player, card) {
 }
 
 function holeCardMuted(player, card) {
-  if (!showdownHighlight.value) return false
+  if (!showdownHighlight.value || player.status === 'FOLDED') return false
   const best = winningCards.value.bestByPlayer.get(player.id)
   return !player.winner || !best?.has(card)
 }
@@ -925,7 +925,7 @@ onBeforeUnmount(() => {
            folded: seat.player?.status === 'FOLDED'
         }]">
           <template v-if="seat.player">
-            <div class="hole-cards">
+            <div class="hole-cards" :class="{ visible: table.phase === 'SHOWDOWN' && seat.player.cards.some(card => card !== '??') }">
               <PlayingCard v-for="(card, index) in seat.player.cards"
                 :key="`${table.handNumber}-${seat.player.id}-${card}-${index}`"
                 :value="card"
@@ -1097,7 +1097,7 @@ onBeforeUnmount(() => {
       <div v-if="canShowCards" class="reveal-controls">
         <button class="gold reveal-button" type="button" :disabled="busy || !connected"
           @click="emit('show-cards')">亮出我的底牌</button>
-        <small>其他人都弃牌了，只有你点头后底牌才会公开</small>
+        <small>只有你点头后底牌才会公开，全桌可见</small>
       </div>
     </section>
     <TableSocial ref="social" :table="table" :player-id="playerId" :stage="tableStage" :connected="connected"
