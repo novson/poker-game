@@ -174,16 +174,6 @@ public final class PlayerState {
         totalBuyIn += amount;
     }
 
-    /**
-     * 管理员把账号总金币改成 total。只动钱包：已经带上桌的比赛筹码不变，
-     * 总金币不够比赛筹码时钱包记 0（桌上筹码不能被管理员凭空抹掉）。
-     */
-    public void replaceWallet(int total) {
-        if (total < 0 || total > 10_000_000)
-            throw new IllegalArgumentException("账号筹码必须在 0 到 10,000,000 之间");
-        walletChips = Math.max(0, total - totalChips());
-    }
-
     public int pay(int amount) {
         if (amount < 0 || amount > chips) throw new IllegalArgumentException("筹码不足");
         chips -= amount;

@@ -22,11 +22,12 @@ public final class Requests {
 
     /** 管理员改账号：字段均为可选，省略即保持不变。 */
     public record AdminUpdateAccount(@Size(max = 16) String nickname,
-                                     @Min(0) @Max(10_000_000) Integer chips,
-                                     @Size(max = 16) String loginCode) {}
-
-    /** 把每个账号的筹码设成同一个值。 */
-    public record AdminSetAllChips(@NotNull @Min(0) @Max(10_000_000) Integer chips) {}
+                                     @Size(max = 16) String loginCode) {
+        @com.fasterxml.jackson.annotation.JsonAnySetter
+        public void rejectUnknownField(String field, Object value) {
+            throw new IllegalArgumentException("账号只允许修改昵称和登录码");
+        }
+    }
 
     public record CreateTable(
             @NotBlank @Size(max = 30) String tableName,

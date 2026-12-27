@@ -587,22 +587,6 @@ public final class PokerTable {
         message = player.nickname() + " 补码 " + amount;
     }
 
-    /**
-     * 把已入座账号的总金币改成 total。只动钱包：桌上和比赛备用不变，
-     * 否则管理员一键改筹码会把正在进行的比赛筹码也改掉。没找到该账号时返回 false。
-     */
-    public synchronized boolean resetAccountBankroll(UUID accountId, int total) {
-        if (isTournament()) return false;
-        if (accountId == null) return false;
-        PlayerState player = players.stream()
-                .filter(candidate -> accountId.equals(candidate.accountId()))
-                .findFirst().orElse(null);
-        if (player == null || player.ai()) return false;
-        player.replaceWallet(total);
-        message = "管理员已将账号金币调整为 " + total;
-        return true;
-    }
-
     public UUID ownerPlayerId() { return ownerPlayerId; }
     public boolean settlementOpen() { return settlementOpen; }
 

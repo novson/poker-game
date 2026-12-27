@@ -132,7 +132,7 @@ class AccountServiceTest {
 
         // 管理员同样可以下发 4 位数字码
         AccountViews.AdminAccountUpdate updated = service.adminUpdate(
-                session.accountId(), null, null, "8891");
+                session.accountId(), null, "8891");
         assertThat(updated.loginCode()).isEqualTo("8891");
         assertThat(service.login("ShortCode", "8891").accountId()).isEqualTo(session.accountId());
 
@@ -193,18 +193,18 @@ class AccountServiceTest {
                 .containsExactlyInAnyOrder("Alice", "Bob");
 
         AccountViews.AdminAccountUpdate renamed = service.adminUpdate(
-                alice.accountId(), "Alicia", 5_000, null);
+                alice.accountId(), "Alicia", null);
         assertThat(renamed.account().nickname()).isEqualTo("Alicia");
-        assertThat(renamed.account().chips()).isEqualTo(5_000);
+        assertThat(renamed.account().chips()).isEqualTo(alice.profile().chips());
         assertThat(renamed.loginCode()).isNull();
 
         AccountViews.AdminAccountUpdate rotated = service.adminUpdate(
-                alice.accountId(), null, null, "zzzz-yyyy-xxxx");
+                alice.accountId(), null, "zzzz-yyyy-xxxx");
         assertThat(rotated.loginCode()).isEqualTo("ZZZZ-YYYY-XXXX");
         assertThat(rotated.account().nickname()).isEqualTo("Alicia");
         assertThat(service.login("Alicia", "ZZZZYYYYXXXX").accountId()).isEqualTo(alice.accountId());
 
-        assertThatThrownBy(() -> service.adminUpdate(alice.accountId(), "Bob", null, null))
+        assertThatThrownBy(() -> service.adminUpdate(alice.accountId(), "Bob", null))
                 .hasMessageContaining("已被其他账号使用");
 
         service.adminDelete(alice.accountId());

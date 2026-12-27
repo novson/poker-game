@@ -96,23 +96,6 @@ class PokerTableWalletTest {
     }
 
     @Test
-    void adminResetOnlyChangesTheWalletAndNeverTouchesTheSessionStack() {
-        PlayerState alice = table.join(aliceAccount, "Alice", 10_000, 50_000);
-
-        assertThat(table.resetAccountBankroll(aliceAccount, 12_000)).isTrue();
-        assertThat(alice.chips()).isEqualTo(2_000);
-        assertThat(alice.reserveChips()).isEqualTo(8_000);
-        assertThat(alice.walletChips()).isEqualTo(2_000);
-        assertThat(alice.goldChips()).isEqualTo(12_000);
-
-        // 总金币不够比赛筹码：桌上不能被抹掉，钱包记 0
-        table.resetAccountBankroll(aliceAccount, 5_000);
-        assertThat(alice.walletChips()).isZero();
-        assertThat(alice.goldChips()).isEqualTo(10_000);
-        assertThat(table.resetAccountBankroll(UUID.randomUUID(), 1_000)).isFalse();
-    }
-
-    @Test
     void guestsKeepTheirRemainingAllowanceAsAVirtualWalletAndAiIsUnchanged() {
         PlayerState guest = table.join("Guest");
         assertThat(guest.chips()).isEqualTo(2_000);

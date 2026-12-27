@@ -131,8 +131,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
     **且** 桌上 + 比赛备用也补不到 `minBuyIn` 才算真缺钱；备用还够就只需要「补码」。
   - 筹码面板里**平时不显示钱包金额**；「追加带入」菜单只在 `needsRebuy` 为真且钱包有钱时才渲染。
     `suggestedRebuy()` 同样先过 `needsRebuy`，不缺钱就返回 0。
-- **管理员改金币只动钱包**：`resetAccountBankroll()` → `PlayerState.replaceWallet(total)`，桌上与备用不变；
-  总金币不够比赛筹码时钱包记 0。
+- 管理后台只读展示账号筹码，保存昵称或登录码时保留当前余额。
 - 边池：按 `handBet` 分层取 unique level，逐层 `pot = (level - previous) × contributors`，每个 level 取贡献者中最大牌型者均分（余数按 `seat` 偏移分配）。
 
 ### 3.3.1 本局试算（整场清算）
@@ -296,8 +295,7 @@ B=http://localhost:8080          # 以下所有示例的基点
 | GET | `/api/admin/tables` | `X-Admin-Token` | 管理员列出全部牌桌（含私人） |
 | DELETE | `/api/admin/tables/{id}` | `X-Admin-Token` | 管理员强制删除牌桌 |
 | GET | `/api/admin/accounts` | `X-Admin-Token` | 管理员列出账号（不含凭证） |
-| PATCH | `/api/admin/accounts/{id}` | `X-Admin-Token` | 改昵称/筹码/登录码（均可省略） |
-| PUT | `/api/admin/accounts/chips` | `X-Admin-Token` | 把全部账号筹码设成同一个值，并同步已入座玩家 |
+| PATCH | `/api/admin/accounts/{id}` | `X-Admin-Token` | 改昵称/登录码（均可省略） |
 | DELETE | `/api/admin/accounts/{id}` | `X-Admin-Token` | 删除账号（在座时拒绝） |
 | GET | `/actuator/health` | 公开 | Docker 健康检查 |
 
@@ -592,21 +590,13 @@ curl $B/api/admin/accounts -H "X-Admin-Token: $ADMIN"
 # → [ {"id":"...","nickname":"RiverKing","chips":9500,
 #       "createdAt":"2026-09-13T02:41:03.221Z","lastSeenAt":"...","hands":42} ]
 
-# 改账号：nickname / chips / loginCode 均可省略，省略即保持不变
+# 改账号：nickname / loginCode 均可省略，省略即保持不变
 curl -X PATCH $B/api/admin/accounts/$ID \
   -H 'Content-Type: application/json' -H "X-Admin-Token: $ADMIN" \
-  -d '{"nickname":"NewName","chips":8000,"loginCode":"ADMINSET1234"}'
+  -d '{"nickname":"NewName","loginCode":"ADMINSET1234"}'
 # → {"account":{...同上...},"loginCode":"ADMI-NSET-1234"}
 #   仅当本次设置了 loginCode 才回文明文（服务端只存散列），否则 loginCode 为 null
-# 昵称重复 → 400；chips 范围 0..10_000_000
-
-# 一键把全部账号筹码改成同一个值（已入座玩家会同步调整桌上/备用筹码）
-curl -X PUT $B/api/admin/accounts/chips \
-  -H 'Content-Type: application/json' -H "X-Admin-Token: $ADMIN" \
-  -d '{"chips":10000}'
-# → [ AdminAccount, ... ] 与列出账号相同
-# 两局之间按该桌默认带入重新分配；牌局进行中保留桌上筹码，差额记入备用
-# 游客座位没有账号，不受影响
+# 昵称重复 → 400
 
 # 删除账号：账号仍在牌局中会被拒绝，需先让其离桌或删除牌桌
 curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"

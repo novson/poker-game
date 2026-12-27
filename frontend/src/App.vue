@@ -86,7 +86,6 @@ const adminTables = ref([])
 const adminAccounts = ref([])
 const accountEdits = ref({})
 const adminMessage = ref('')
-const bulkChips = ref(tableSettings.value.totalChips)
 const moneyPresets = [
   { name: '入门 1/2', totalChips: 1000, minBuyIn: 100, defaultBuyIn: 200, maxBuyIn: 400, smallBlind: 1, bigBlind: 2 },
   { name: '标准 10/20', totalChips: 10000, minBuyIn: 1000, defaultBuyIn: 2000, maxBuyIn: 4000, smallBlind: 10, bigBlind: 20 },
@@ -683,7 +682,6 @@ async function authenticateAdmin() {
   if (!result) return
   adminSettings.value = result[0]
   adminTables.value = result[1]
-  bulkChips.value = result[0].totalChips
   applyAccountList(result[2] || [])
   adminAuthenticated.value = true
   sessionStorage.setItem('poker.adminToken', adminToken.value)
@@ -692,7 +690,7 @@ async function authenticateAdmin() {
 function applyAccountList(list) {
   adminAccounts.value = list
   accountEdits.value = Object.fromEntries(list.map(item => [item.id,
-    { nickname: item.nickname, chips: item.chips, loginCode: '' }]))
+    { nickname: item.nickname, loginCode: '' }]))
 }
 
 function formatAdminDate(value) {
@@ -711,10 +709,8 @@ async function saveAdminAccount(item) {
     adminMessage.value = '登录码需要 4 位数字或 12 位字母数字组合'
     return
   }
-  const chips = Number(draft.chips)
   const updated = await run(() => api.updateAdminAccount(adminToken.value, item.id, {
     nickname,
-    chips: Number.isFinite(chips) ? chips : undefined,
     loginCode: loginCode || undefined
   }))
   if (!updated) return
@@ -725,24 +721,6 @@ async function saveAdminAccount(item) {
     : `已保存 ${nickname}`
 }
 
-async function updateAllAccountChips() {
-  const chips = bulkChips.value
-  if (!Number.isInteger(chips) || chips < 0 || chips > 10_000_000) {
-    adminMessage.value = '筹码必须是 0 到 10,000,000 的整数'
-    return
-  }
-  const count = adminAccounts.value.length
-  if (!count) {
-    adminMessage.value = '当前没有账号'
-    return
-  }
-  if (!window.confirm(`确定把全部 ${count} 个账号的筹码都改为 ${chips} 吗？已入座的玩家会同步调整。`)) return
-  const list = await run(() => api.updateAllAdminChips(adminToken.value, chips))
-  if (!list) return
-  applyAccountList(list)
-  adminMessage.value = `已将 ${list.length} 个账号的筹码更新为 ${chips}`
-  if (accountSession.value) loadAccountProfile(true)
-}
 
 async function removeAdminAccount(item) {
   if (!window.confirm(`确定删除账号“${item.nickname}”吗？该账号的筹码与战绩将一并删除，无法恢复。`)) return
@@ -991,15 +969,6 @@ onBeforeUnmount(() => {
         </div>
         <p v-else class="admin-empty">当前没有牌桌</p>
         <div class="admin-table-title"><strong>账号管理</strong><span>{{ adminAccounts.length }} 个</span></div>
-        <form class="admin-bulk-chips" @submit.prevent="updateAllAccountChips">
-          <div class="admin-bulk-row">
-            <label>统一筹码
-              <input v-model.number="bulkChips" type="number" min="0" max="10000000" step="1" />
-            </label>
-            <button class="gold" type="submit" :disabled="busy || !adminAccounts.length">更新全部账号</button>
-          </div>
-          <small>把每个账号的金币改成这个数。已入座的玩家只改钱包部分，桌上的比赛筹码不动；游客和 AI 不受影响。</small>
-        </form>
         <p v-if="adminMessage" class="admin-notice">{{ adminMessage }}</p>
         <div v-if="adminAccounts.length" class="admin-account-list">
           <article v-for="item in adminAccounts" :key="item.id">
@@ -1009,7 +978,6 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="accountEdits[item.id]" class="admin-account-edit">
               <input v-model="accountEdits[item.id].nickname" maxlength="16" placeholder="昵称" />
-              <input v-model.number="accountEdits[item.id].chips" type="number" min="0" max="10000000" placeholder="筹码" />
               <input v-model="accountEdits[item.id].loginCode" maxlength="14" placeholder="新登录码（4 位数字或 12 位，留空不变）" />
               <button type="button" :disabled="busy" @click="saveAdminAccount(item)">保存</button>
               <button class="delete-table" type="button" :disabled="busy" @click="removeAdminAccount(item)">删除</button>

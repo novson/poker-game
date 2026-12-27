@@ -142,9 +142,9 @@ public class AccountService {
         return accounts.values().stream().map(this::adminView).toList();
     }
 
-    /** 管理员改账号：nickname / chips / loginCode 任一为空表示保持不变。 */
+    /** 管理员改账号：nickname / loginCode 任一为空表示保持不变。 */
     public synchronized AccountViews.AdminAccountUpdate adminUpdate(UUID accountId, String rawNickname,
-                                                                    Integer chips, String rawLoginCode) {
+                                                                    String rawLoginCode) {
         StoredAccount account = require(accountId);
         String nickname = rawNickname == null || rawNickname.isBlank()
                 ? account.nickname() : normalizeNickname(rawNickname);
@@ -154,27 +154,13 @@ public class AccountService {
                 ? null : requireCustomLoginCode(rawLoginCode);
         if (loginCode != null) ensureCodeUnused(loginCode, accountId);
         StoredAccount updated = new StoredAccount(account.id(), account.token(), nickname,
-                chips == null ? account.chips() : chips,
+                account.chips(),
                 loginCode == null ? account.loginCodeHash() : hashLoginCode(loginCode),
                 account.createdAt(), Instant.now(), account.hands());
         accounts.put(account.id(), updated);
         persist();
         return new AccountViews.AdminAccountUpdate(adminView(updated),
                 loginCode == null ? null : formatLoginCode(loginCode));
-    }
-
-    /** 把每个账号的筹码设成同一个值，并落盘一次。 */
-    public synchronized int adminSetAllChips(int chips) {
-        if (chips < 0 || chips > 10_000_000)
-            throw new IllegalArgumentException("账号筹码必须在 0 到 10,000,000 之间");
-        if (accounts.isEmpty()) return 0;
-        Instant now = Instant.now();
-        for (StoredAccount account : List.copyOf(accounts.values())) {
-            accounts.put(account.id(), new StoredAccount(account.id(), account.token(), account.nickname(), chips,
-                    account.loginCodeHash(), account.createdAt(), now, account.hands()));
-        }
-        persist();
-        return accounts.size();
     }
 
     public synchronized void adminDelete(UUID accountId) {

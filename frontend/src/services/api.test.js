@@ -38,11 +38,11 @@ describe('admin account management', () => {
     expect(calls[0].options.method).toBeUndefined()
   })
 
-  it('patches only the supplied fields', async () => {
+  it('omits chip balances from account edits', async () => {
     await api.updateAdminAccount('admin-token', 'acc-1', { nickname: 'River', chips: 800 })
     expect(calls[0].url).toBe('/api/admin/accounts/acc-1')
     expect(calls[0].options.method).toBe('PATCH')
-    expect(JSON.parse(calls[0].options.body)).toEqual({ nickname: 'River', chips: 800 })
+    expect(JSON.parse(calls[0].options.body)).toEqual({ nickname: 'River' })
   })
 
   it('can patch just the login code', async () => {
@@ -50,13 +50,6 @@ describe('admin account management', () => {
     expect(JSON.parse(calls[0].options.body)).toEqual({ loginCode: 'ADMINSET1234' })
   })
 
-  it('sets every account to the same chip total', async () => {
-    await api.updateAllAdminChips('admin-token', 9000)
-    expect(calls[0].url).toBe('/api/admin/accounts/chips')
-    expect(calls[0].options.method).toBe('PUT')
-    expect(calls[0].options.headers['X-Admin-Token']).toBe('admin-token')
-    expect(JSON.parse(calls[0].options.body)).toEqual({ chips: 9000 })
-  })
 
   it('deletes an account', async () => {
     await api.deleteAdminAccount('admin-token', 'acc-1')
