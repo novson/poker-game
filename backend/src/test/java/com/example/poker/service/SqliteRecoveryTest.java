@@ -29,6 +29,47 @@ class SqliteRecoveryTest {
     }
 
     @Test
+    void closesOnlyOptedInFriendTablesAtTwelveHoursAcrossRestart() {
+        var service = tables(open());
+        service.create("Timed", "Alice", 2, false, 0);
+        var deadline = service.list().get(0).createdAt().plusSeconds(12 * 3600L);
+        service.create("Keep", "Bob", null, null, 2, false, 0, 2000,
+                false, null, null, null, true, null, false);
+        service.create("AI", "Carol", 2, true, 1);
+        var restored = tables(open());
+        restored.expireTurns(deadline.minusNanos(1));
+        assertThat(restored.adminList()).hasSize(3);
+        restored.expireTurns(deadline);
+        assertThat(restored.adminList()).extracting(row -> row.name()).containsExactlyInAnyOrder("Keep", "AI");
+        restored.expireTurns(deadline.plusSeconds(86400));
+        assertThat(tables(open()).adminList()).extracting(row -> row.name()).containsExactlyInAnyOrder("Keep", "AI");
+    }
+
+    @Test
+    void letsTheFinalHandFinishBeforeSavingAndReleasingEverySeat() {
+        var accounts = open();
+        var service = tables(accounts);
+        var alice = accounts.create("Alice");
+        var bob = accounts.create("Bob");
+        var carol = accounts.create("Carol");
+        var host = service.create("Friends", "Alice", alice.accountId(), alice.accountToken(), 3, false, 0, 2000);
+        var id = host.table().id();
+        service.join(id, "Bob", bob.accountId(), bob.accountToken(), 2000);
+        service.join(id, "Carol", carol.accountId(), carol.accountToken(), 2000);
+        service.start(id, host.playerId(), host.reconnectToken());
+        var deadline = service.list().get(0).createdAt().plusSeconds(12 * 3600L);
+        service.expireTurns(deadline);
+        assertThat(service.list()).hasSize(1);
+        service.expireTurns(deadline.plusSeconds(60));
+        assertThat(service.list()).isEmpty();
+        for (var player : accounts.adminList()) assertThat(service.accountTableId(player.id())).isEmpty();
+        var saved = open();
+        assertThat(tables(saved).list()).isEmpty();
+        assertThat(saved.adminList()).allMatch(player -> player.hands() == 1);
+        assertThat(saved.adminList().stream().mapToInt(player -> player.chips()).sum()).isEqualTo(30_000);
+    }
+
+    @Test
     void guestsAndReconnectedPlayersShareClassicModeWithSquidEnabled() {
         var service = tables(open());
         var host = service.create("Classic", "Alex", null, null, 2, false, 0, 2000,

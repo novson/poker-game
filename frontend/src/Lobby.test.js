@@ -81,17 +81,20 @@ it.each([true, false])('submits the selected animation and squid options (%s)', 
   const buttons = root.querySelectorAll('.motion-choice button')
   const squid = root.querySelector('.squid-toggle input')
   expect(buttons[0].getAttribute('aria-pressed')).toBe('true')
+  const autoClose = root.querySelector('.auto-close-toggle input')
+  expect(autoClose.checked).toBe(true)
   expect(squid.checked).toBe(true)
   if (!enabled) {
     buttons[1].click()
     squid.click()
+    autoClose.click()
     await settle()
   }
   expect(buttons[enabled ? 0 : 1].getAttribute('aria-pressed')).toBe('true')
   root.querySelector('.create-submit').click()
   await settle()
   expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({
-    enhancedAnimations: enabled, squidGame: enabled, squidMarkerCount: enabled ? 6 : null,
+    autoClose: enabled, enhancedAnimations: enabled, squidGame: enabled, squidMarkerCount: enabled ? 6 : null,
     squidPenaltyBigBlinds: enabled ? 2 : null
   }))
 })

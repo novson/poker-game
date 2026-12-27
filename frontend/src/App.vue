@@ -37,6 +37,7 @@ const historyFilter = ref('ALL')
 const tableName = ref('周末牌局')
 const maxPlayers = ref(6)
 const privateTable = ref(false)
+const autoClose = ref(true)
 const format = ref('')
 const racing = computed(() => privateTable.value && Boolean(format.value))
 const largeEvent = computed(() => format.value === 'MAIN_900')
@@ -392,6 +393,7 @@ async function createTable() {
     tableName: tableName.value,
     maxPlayers: maxPlayers.value,
     privateTable: privateTable.value,
+    autoClose: !privateTable.value && autoClose.value,
     aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
     aiPlayers: racing.value ? maxPlayers.value - 1 : privateTable.value ? aiPlayers.value : 0,
     tournament: racing.value ? format.value : undefined,
@@ -903,6 +905,10 @@ onBeforeUnmount(() => {
           </div>
           <label v-if="!racing" class="squid-toggle"><input v-model="squidGame" type="checkbox" />鱿鱼游戏
             <small v-if="squidGame">{{ squidMarkerCount }} 个标记 · 罚金每人 {{ squidPenaltyBigBlinds }} BB</small>
+          </label>
+          <label v-if="!privateTable" class="auto-close-toggle">
+            <input v-model="autoClose" type="checkbox" />
+            <span>建桌 12 小时后自动结算并删桌<small>到期时若正在对局，打完当前手再结算。</small></span>
           </label>
         </div>
         <details class="create-advanced">

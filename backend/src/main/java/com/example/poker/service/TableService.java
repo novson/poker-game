@@ -173,6 +173,15 @@ public class TableService {
                                          Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
                                          Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
                                          AiProfile profile, boolean enhancedAnimations, Tournament.Format format) {
+        return create(tableName, nickname, accountId, accountToken, maxPlayers, privateTable, aiPlayers, buyIn,
+                squidGame, squidMarkerCount, squidPenaltyBigBlinds, profile, enhancedAnimations, format, true);
+    }
+
+    public TableViews.SessionView create(String tableName, String nickname, UUID accountId, UUID accountToken,
+                                         Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
+                                         Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
+                                         AiProfile profile, boolean enhancedAnimations, Tournament.Format format,
+                                         boolean autoClose) {
         int seats = maxPlayers == null ? (format == null ? 6 : 9) : maxPlayers;
         if (format == Tournament.Format.MAIN_900 && seats != 9)
             throw new IllegalArgumentException("900 人主赛使用九人桌");
@@ -203,6 +212,7 @@ public class TableService {
                         format.stack * (format == Tournament.Format.MAIN_900 ? 900 : seats), format.small(1), format.big(1), true, false, 0, 0);
         if (format != null) table.configureTournament(format);
         table.configureAnimations(enhancedAnimations);
+        table.configureAutoClose(autoClose);
         if (isPrivate) table.configureAi(profile);
         PlayerState player = seat(table, nickname, accountId, accountToken, format == null ? buyIn : Integer.valueOf(format.stack));
         try {
@@ -230,6 +240,7 @@ public class TableService {
                                        Integer buyIn) {
         return withTable(tableId, table -> {
             if (table.privateTable()) throw new IllegalArgumentException("私人牌桌不能从大厅加入");
+            if (table.autoCloseDue(Instant.now())) throw new IllegalStateException("牌桌已到期，正在等待本手结束");
             PlayerState player = seat(table, nickname, accountId, accountToken, buyIn);
             publish(tableId);
             return session(table, player);
@@ -458,7 +469,8 @@ public class TableService {
                 AiTurn turn = table.access(() -> {
                     if (tables.get(table.id()) != table) return null;
                     if (table.aiReady(now)) return captureAiTurn(table);
-                    if (table.expireTurn(now)) finishUpdate(table);
+                    boolean acted = table.expireTurn(now);
+                    if (table.requestAutoClose(now) || acted) finishUpdate(table);
                     return null;
                 });
                 // Bound bursts so one large hand cannot monopolize the scheduler.
@@ -499,6 +511,11 @@ public class TableService {
         return table.access(() -> {
             if (tables.get(tableId) != table)
                 throw new TableAccessException("TABLE_CLOSED", "牌桌已关闭，请选择其他牌桌");
+            // 在两次调度之间也不能抢先开始下一手。
+            if (table.requestAutoClose(Instant.now())) {
+                finishUpdate(table);
+                throw new TableAccessException("TABLE_CLOSED", "牌桌已满 12 小时，已自动结算并关闭");
+            }
             return operation.apply(table);
         });
     }

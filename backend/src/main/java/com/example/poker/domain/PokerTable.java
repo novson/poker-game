@@ -87,6 +87,24 @@ public final class PokerTable {
         if (isTournament()) throw new IllegalStateException("淘汰赛不允许补码、回收或追加带入");
     }
     private final Instant createdAt = Instant.now();
+    // 旧快照没有截止时间，保持原有牌桌不自动关闭。
+    private Instant autoCloseAt;
+
+    public synchronized void configureAutoClose(boolean enabled) {
+        if (!players.isEmpty()) throw new IllegalStateException("只能在入座前设置自动结算");
+        autoCloseAt = enabled && !privateTable ? createdAt.plusSeconds(12 * 3600L) : null;
+    }
+
+    public boolean autoCloseDue(Instant now) {
+        return autoCloseAt != null && !now.isBefore(autoCloseAt);
+    }
+
+    public synchronized boolean requestAutoClose(Instant now) {
+        if (!autoCloseDue(now) || (phase != GamePhase.WAITING && phase != GamePhase.SHOWDOWN)) return false;
+        players.forEach(PlayerState::requestLeave);
+        return true;
+    }
+
     private final List<PlayerState> players = new ArrayList<>();
     private final List<Card> communityCards = new ArrayList<>(5);
     private final transient Supplier<Deck> deckFactory;
