@@ -38,7 +38,7 @@ public final class TableViews {
      * walletChips/goldChips（钱包 / 账号总金币）只有本人看得到，别人拿到 null；
      * 而且只在两局之间（WAITING / SHOWDOWN）下发 —— 牌局进行中不暴露钱包金额。
      */
-    public record PlayerView(UUID id, String nickname, int seat, int chips, int reserveChips, int totalChips,
+    public record PlayerView(UUID id, String nickname, String avatarInitial, int seat, int chips, int reserveChips, int totalChips,
                              int streetBet, int handBet,
                              String status, boolean ai, AiProfile.Style aiStyle, boolean dealer, boolean currentTurn, boolean canRaise,
                              boolean winner, List<String> bestCards, List<String> cards,
@@ -106,6 +106,11 @@ public final class TableViews {
         }
 
         public static TableView from(PokerTable table, UUID viewerId) {
+            return from(table, viewerId, id -> null);
+        }
+
+        public static TableView from(PokerTable table, UUID viewerId,
+                                     java.util.function.Function<UUID, String> avatarInitial) {
             boolean showdown = table.phase() == GamePhase.SHOWDOWN;
             // 钱包金额只在两局之间下发：牌局进行中不暴露钱包，避免被用来推断对手资金
             boolean betweenHands = table.phase() == GamePhase.WAITING || showdown;
@@ -116,7 +121,9 @@ public final class TableViews {
                         || (showdown && table.comparedShowdown() && !"FOLDED".equals(player.status().name()));
                 List<String> cards = visible ? player.holeCards().stream().map(Card::toString).toList()
                         : player.holeCards().stream().map(card -> "??").toList();
-                return new PlayerView(player.id(), player.nickname(), player.seat(), player.chips(),
+                return new PlayerView(player.id(), player.nickname(),
+                        player.accountId() == null ? null : avatarInitial.apply(player.accountId()),
+                        player.seat(), player.chips(),
                         player.reserveChips(), player.totalChips(),
                         player.streetBet(), player.handBet() + player.ante(), player.status().name(),
                         player.ai(), player.ai() ? table.aiProfile().forSeat(player.seat()).style() : null,

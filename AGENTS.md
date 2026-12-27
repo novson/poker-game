@@ -295,7 +295,7 @@ B=http://localhost:8080          # 以下所有示例的基点
 | GET | `/api/admin/tables` | `X-Admin-Token` | 管理员列出全部牌桌（含私人） |
 | DELETE | `/api/admin/tables/{id}` | `X-Admin-Token` | 管理员强制删除牌桌 |
 | GET | `/api/admin/accounts` | `X-Admin-Token` | 管理员列出账号（不含凭证） |
-| PATCH | `/api/admin/accounts/{id}` | `X-Admin-Token` | 改昵称/登录码（均可省略） |
+| PATCH | `/api/admin/accounts/{id}` | `X-Admin-Token` | 改昵称/登录码/映射名（均可省略） |
 | DELETE | `/api/admin/accounts/{id}` | `X-Admin-Token` | 删除账号（在座时拒绝） |
 | GET | `/actuator/health` | 公开 | Docker 健康检查 |
 
@@ -590,10 +590,11 @@ curl $B/api/admin/accounts -H "X-Admin-Token: $ADMIN"
 # → [ {"id":"...","nickname":"RiverKing","chips":9500,
 #       "createdAt":"2026-09-13T02:41:03.221Z","lastSeenAt":"...","hands":42} ]
 
-# 改账号：nickname / loginCode 均可省略，省略即保持不变
+# 改账号：nickname / loginCode / mappedName 均可省略，省略即保持不变
+# mappedName 允许多个账号共用，空字符串清除。牌桌只返回 avatarInitial 首字。
 curl -X PATCH $B/api/admin/accounts/$ID \
   -H 'Content-Type: application/json' -H "X-Admin-Token: $ADMIN" \
-  -d '{"nickname":"NewName","loginCode":"ADMINSET1234"}'
+  -d '{"nickname":"NewName","mappedName":"小明","loginCode":"ADMINSET1234"}'
 # → {"account":{...同上...},"loginCode":"ADMI-NSET-1234"}
 #   仅当本次设置了 loginCode 才回文明文（服务端只存散列），否则 loginCode 为 null
 # 昵称重复 → 400

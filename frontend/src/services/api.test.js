@@ -45,6 +45,13 @@ describe('admin account management', () => {
     expect(JSON.parse(calls[0].options.body)).toEqual({ nickname: 'River' })
   })
 
+  it('keeps mapped names out of login and sends them on admin edits only', async () => {
+    await api.loginAccount('Ann', '1234')
+    expect(JSON.parse(calls[0].options.body)).toEqual({ nickname: 'Ann', loginCode: '1234' })
+    await api.updateAdminAccount('token', 'a', { mappedName: '小明' })
+    expect(JSON.parse(calls[1].options.body)).toEqual({ mappedName: '小明' })
+  })
+
   it('can patch just the login code', async () => {
     await api.updateAdminAccount('admin-token', 'acc-1', { loginCode: 'ADMINSET1234' })
     expect(JSON.parse(calls[0].options.body)).toEqual({ loginCode: 'ADMINSET1234' })

@@ -98,5 +98,24 @@ it('keeps account balances read-only when saving account details', async () => {
   expect(root.querySelector('.admin-account-edit input[type="number"]')).toBeNull()
   root.querySelector('.admin-account-edit button').click()
   await settle()
-  expect(api.updateAdminAccount).toHaveBeenCalledWith('test-admin-token', 'a', { nickname: 'Ann', loginCode: undefined })
+  expect(api.updateAdminAccount).toHaveBeenCalledWith('test-admin-token', 'a', { nickname: 'Ann', mappedName: '', loginCode: undefined })
+})
+
+it('allows a shared mapped name and preserves other unsaved edits', async () => {
+  const accounts = [{ id: 'a', nickname: 'Ann' }, { id: 'b', nickname: 'Bob' }]
+  api.adminAccounts.mockResolvedValue(accounts)
+  api.updateAdminAccount.mockImplementation(async (_, id, patch) => ({ account: { id, ...patch } }))
+  await openAdminPanel()
+  const inputs = root.querySelectorAll('input[list="mapped-names"]')
+  for (const input of inputs) {
+    input.value = ' 小明 '
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  for (const button of root.querySelectorAll('.admin-account-edit button:first-of-type')) {
+    button.click()
+    await settle()
+  }
+  expect(api.updateAdminAccount.mock.calls.map(([, id, patch]) => [id, patch.mappedName]))
+    .toEqual([['a', '小明'], ['b', '小明']])
+  expect(root.querySelectorAll('#mapped-names option')).toHaveLength(1)
 })

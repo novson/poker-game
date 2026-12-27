@@ -22,10 +22,11 @@ public final class Requests {
 
     /** 管理员改账号：字段均为可选，省略即保持不变。 */
     public record AdminUpdateAccount(@Size(max = 16) String nickname,
-                                     @Size(max = 16) String loginCode) {
+                                     @Size(max = 16) String loginCode,
+                                     @Size(max = 16) String mappedName) {
         @com.fasterxml.jackson.annotation.JsonAnySetter
         public void rejectUnknownField(String field, Object value) {
-            throw new IllegalArgumentException("账号只允许修改昵称和登录码");
+            throw new IllegalArgumentException("账号只允许修改昵称、映射名和登录码");
         }
     }
 

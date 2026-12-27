@@ -107,7 +107,7 @@ public class AccountService {
         Instant now = Instant.now();
         String loginCode = generateLoginCode();
         StoredAccount account = new StoredAccount(UUID.randomUUID(), UUID.randomUUID(), nickname,
-                settings.values().totalChips(), hashLoginCode(loginCode), now, now, List.of());
+                settings.values().totalChips(), hashLoginCode(loginCode), now, now, List.of(), null);
         accounts.put(account.id(), account);
         persist();
         return new AccountViews.AccountSession(account.id(), account.token(), loginCode, profileOf(account));
@@ -142,10 +142,24 @@ public class AccountService {
         return accounts.values().stream().map(this::adminView).toList();
     }
 
-    /** 管理员改账号：nickname / loginCode 任一为空表示保持不变。 */
+    private static final java.util.regex.Pattern GRAPHEME = java.util.regex.Pattern.compile("\\X");
+
+    // 牌桌只公开首字，完整映射名仅管理员可见。
+    synchronized String avatarInitial(UUID accountId) {
+        var account = accounts.get(accountId);
+        if (account == null || account.mappedName() == null) return null;
+        var matcher = GRAPHEME.matcher(account.mappedName());
+        return matcher.find() ? matcher.group() : null;
+    }
+
+    /** 映射名可重复。省略时保留，传空字符串清除。 */
     public synchronized AccountViews.AdminAccountUpdate adminUpdate(UUID accountId, String rawNickname,
-                                                                    String rawLoginCode) {
+                                                                    String rawLoginCode, String rawMappedName) {
         StoredAccount account = require(accountId);
+        String mappedName = rawMappedName == null ? account.mappedName() : rawMappedName.strip();
+        if (mappedName != null && mappedName.isEmpty()) mappedName = null;
+        if (mappedName != null && mappedName.length() > 16)
+            throw new IllegalArgumentException("映射名最多 16 个字符");
         String nickname = rawNickname == null || rawNickname.isBlank()
                 ? account.nickname() : normalizeNickname(rawNickname);
         if (!nickname.equalsIgnoreCase(account.nickname()) && nicknameTaken(nickname, accountId))
@@ -156,7 +170,7 @@ public class AccountService {
         StoredAccount updated = new StoredAccount(account.id(), account.token(), nickname,
                 account.chips(),
                 loginCode == null ? account.loginCodeHash() : hashLoginCode(loginCode),
-                account.createdAt(), Instant.now(), account.hands());
+                account.createdAt(), Instant.now(), account.hands(), mappedName);
         accounts.put(account.id(), updated);
         persist();
         return new AccountViews.AdminAccountUpdate(adminView(updated),
@@ -171,7 +185,7 @@ public class AccountService {
 
     private AccountViews.AdminAccount adminView(StoredAccount account) {
         return new AccountViews.AdminAccount(account.id(), account.nickname(), account.chips(),
-                account.createdAt(), account.lastSeenAt(), account.hands().size());
+                account.createdAt(), account.lastSeenAt(), account.hands().size(), account.mappedName());
     }
 
     private boolean nicknameTaken(String nickname, UUID selfId) {
@@ -184,7 +198,7 @@ public class AccountService {
                 ? generateLoginCode() : formatLoginCode(requireCustomLoginCode(requestedCode));
         ensureCodeUnused(loginCode, account.id());
         StoredAccount updated = new StoredAccount(account.id(), account.token(), account.nickname(),
-                account.chips(), hashLoginCode(loginCode), account.createdAt(), Instant.now(), account.hands());
+                account.chips(), hashLoginCode(loginCode), account.createdAt(), Instant.now(), account.hands(), account.mappedName());
         accounts.put(account.id(), updated);
         persist();
         return new AccountViews.LoginCode(loginCode);
@@ -211,7 +225,7 @@ public class AccountService {
     public synchronized AccountViews.Profile profile(UUID accountId, UUID accountToken) {
         StoredAccount account = authenticate(accountId, accountToken);
         StoredAccount touched = new StoredAccount(account.id(), account.token(), account.nickname(),
-                account.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands());
+                account.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands(), account.mappedName());
         accounts.put(account.id(), touched);
         return profileOf(touched);
     }
@@ -227,7 +241,7 @@ public class AccountService {
         StoredAccount account = require(accountId);
         if (account.chips() == chips) return;
         accounts.put(accountId, new StoredAccount(account.id(), account.token(), account.nickname(), chips,
-                account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands()));
+                account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands(), account.mappedName()));
         persist();
     }
 
@@ -243,7 +257,7 @@ public class AccountService {
                 result.handNumber(), result.mode(), normalizeResult(result.result()), result.netChips(),
                 result.endingChips()));
         accounts.put(accountId, new StoredAccount(account.id(), account.token(), account.nickname(),
-                result.endingChips(), account.loginCodeHash(), account.createdAt(), Instant.now(), List.copyOf(hands)));
+                result.endingChips(), account.loginCodeHash(), account.createdAt(), Instant.now(), List.copyOf(hands), account.mappedName()));
         persist();
     }
 
@@ -282,7 +296,7 @@ public class AccountService {
             }
             if (hands != account.hands() || account.chips() != update.chips())
                 changes.put(account.id(), new StoredAccount(account.id(), account.token(), account.nickname(),
-                        update.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), hands));
+                        update.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), hands, account.mappedName()));
         }
         if (changes.isEmpty()) {
             if (store != null && table != null) store.save(null, table, closed);
@@ -445,7 +459,7 @@ public class AccountService {
 
     private record Snapshot(int version, List<StoredAccount> accounts) {}
     record StoredAccount(UUID id, UUID token, String nickname, int chips, String loginCodeHash,
-                                 Instant createdAt, Instant lastSeenAt, List<StoredHand> hands) {}
+                                 Instant createdAt, Instant lastSeenAt, List<StoredHand> hands, String mappedName) {}
     private record StoredHand(UUID id, Instant playedAt, UUID tableId, String tableName,
                               long handNumber, String mode, String result,
                               int netChips, int endingChips) {}

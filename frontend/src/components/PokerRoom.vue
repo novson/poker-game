@@ -940,6 +940,7 @@ onBeforeUnmount(() => {
                 :disabled="muted" :aria-label="seat.player.id === playerId ? '发送表情' : '给' + seat.player.nickname + '送道具'"
                 @click="social?.open(seat.player.id === playerId ? null : seat.player.id)">
                 <TableArt v-if="seat.player.ai" :kind="persona(seat.player).kind" />
+                <span v-else-if="seat.player.avatarInitial">{{ seat.player.avatarInitial }}</span>
                 <TableArt v-else-if="seat.player.id === playerId && portrait !== 'initial'" :kind="portrait" />
                 <span v-else>{{ Array.from(seat.player.nickname)[0] }}</span>
                 <span v-if="reactions.get(seat.player.id)?.kind" :key="reactions.get(seat.player.id).key"

@@ -80,7 +80,7 @@ public class AdminController {
     }
 
     /**
-     * 修改账号：nickname / loginCode 均可省略，省略即保持不变。
+     * 修改账号：nickname / loginCode / mappedName 均可省略，省略即保持不变。
      * 传 loginCode 时返回其明文（服务端只存散列，明文仅此时可见）。
      */
     @PatchMapping("/accounts/{accountId}")
@@ -89,8 +89,8 @@ public class AdminController {
             @PathVariable UUID accountId,
             @RequestBody(required = false) Requests.AdminUpdateAccount request) {
         authorize(token);
-        if (request == null) return accountService.adminUpdate(accountId, null, null);
-        return accountService.adminUpdate(accountId, request.nickname(), request.loginCode());
+        if (request == null) return accountService.adminUpdate(accountId, null, null, null);
+        return accountService.adminUpdate(accountId, request.nickname(), request.loginCode(), request.mappedName());
     }
 
     /** 删除账号；若账号仍在牌局中则拒绝，避免牌局结算时找不到账号。 */

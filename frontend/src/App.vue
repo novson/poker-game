@@ -85,6 +85,7 @@ const adminSettings = ref({ ...tableSettings.value })
 const adminTables = ref([])
 const adminAccounts = ref([])
 const accountEdits = ref({})
+const mappedNames = computed(() => [...new Set(adminAccounts.value.map(item => item.mappedName).filter(Boolean))])
 const adminMessage = ref('')
 const moneyPresets = [
   { name: '入门 1/2', totalChips: 1000, minBuyIn: 100, defaultBuyIn: 200, maxBuyIn: 400, smallBlind: 1, bigBlind: 2 },
@@ -690,7 +691,11 @@ async function authenticateAdmin() {
 function applyAccountList(list) {
   adminAccounts.value = list
   accountEdits.value = Object.fromEntries(list.map(item => [item.id,
-    { nickname: item.nickname, loginCode: '' }]))
+    accountDraft(item)]))
+}
+
+function accountDraft(item) {
+  return { nickname: item.nickname, mappedName: item.mappedName ?? '', loginCode: '' }
 }
 
 function formatAdminDate(value) {
@@ -711,11 +716,12 @@ async function saveAdminAccount(item) {
   }
   const updated = await run(() => api.updateAdminAccount(adminToken.value, item.id, {
     nickname,
+    mappedName: draft.mappedName.trim(),
     loginCode: loginCode || undefined
   }))
   if (!updated) return
-  const list = await run(() => api.adminAccounts(adminToken.value))
-  if (list) applyAccountList(list)
+  Object.assign(item, updated.account)
+  accountEdits.value[item.id] = accountDraft(item)
   adminMessage.value = updated.loginCode
     ? `已保存 ${nickname}，新登录码 ${updated.loginCode}（仅此一次显示）`
     : `已保存 ${nickname}`
@@ -969,6 +975,10 @@ onBeforeUnmount(() => {
         </div>
         <p v-else class="admin-empty">当前没有牌桌</p>
         <div class="admin-table-title"><strong>账号管理</strong><span>{{ adminAccounts.length }} 个</span></div>
+        <p v-if="adminAccounts.length" class="mapping-help">多个账号可共用一个映射名。头像显示首字，清空后恢复原头像。</p>
+        <datalist id="mapped-names">
+          <option v-for="name in mappedNames" :key="name" :value="name" />
+        </datalist>
         <p v-if="adminMessage" class="admin-notice">{{ adminMessage }}</p>
         <div v-if="adminAccounts.length" class="admin-account-list">
           <article v-for="item in adminAccounts" :key="item.id">
@@ -978,6 +988,8 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="accountEdits[item.id]" class="admin-account-edit">
               <input v-model="accountEdits[item.id].nickname" maxlength="16" placeholder="昵称" />
+              <input v-model="accountEdits[item.id].mappedName" list="mapped-names" maxlength="16"
+                :aria-label="item.nickname + ' 的映射名'" placeholder="映射名（可选或输入）" />
               <input v-model="accountEdits[item.id].loginCode" maxlength="14" placeholder="新登录码（4 位数字或 12 位，留空不变）" />
               <button type="button" :disabled="busy" @click="saveAdminAccount(item)">保存</button>
               <button class="delete-table" type="button" :disabled="busy" @click="removeAdminAccount(item)">删除</button>

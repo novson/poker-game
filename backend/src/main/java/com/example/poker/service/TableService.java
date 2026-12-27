@@ -241,7 +241,7 @@ public class TableService {
         return withTable(tableId, table -> {
             table.changeSeat(playerId, reconnectToken, seat);
             publish(tableId);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -267,7 +267,7 @@ public class TableService {
     public TableViews.TableView get(UUID tableId, UUID playerId, UUID reconnectToken) {
         return withTable(tableId, table -> {
             table.authenticate(playerId, reconnectToken);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -308,7 +308,7 @@ public class TableService {
             table.authenticate(playerId, token);
             table.pause(playerId, paused);
             publish(tableId);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -317,7 +317,7 @@ public class TableService {
             table.authenticate(playerId, reconnectToken);
             table.start(playerId);
             finishUpdate(table);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -326,7 +326,7 @@ public class TableService {
         return withTable(tableId, table -> {
             table.showCards(playerId, reconnectToken);
             publish(tableId);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -336,7 +336,7 @@ public class TableService {
             table.authenticate(playerId, reconnectToken);
             table.setSettlementOpen(playerId, open);
             publish(tableId);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -346,7 +346,7 @@ public class TableService {
             table.authenticate(playerId, reconnectToken);
             table.act(playerId, type, raiseTo);
             finishUpdate(table);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -364,7 +364,7 @@ public class TableService {
             table.authenticate(playerId, reconnectToken);
             table.rebuy(playerId, amount);
             finishUpdate(table);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -373,7 +373,7 @@ public class TableService {
             table.authenticate(playerId, reconnectToken);
             table.topUp(playerId, amount);
             finishUpdate(table);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -384,7 +384,7 @@ public class TableService {
             boolean settled = table.settleSquidPenalty(playerId);
             if (!settled) throw new IllegalStateException("当前没有需要结算的鱿鱼赔付");
             finishUpdate(table);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -392,7 +392,7 @@ public class TableService {
             table.authenticate(playerId, reconnectToken);
             table.cashOut(playerId, amount);
             finishUpdate(table);
-            return TableViews.TableView.from(table, playerId);
+            return tableView(table, playerId);
         });
     }
 
@@ -445,7 +445,7 @@ public class TableService {
             table.requestLeave(playerId, reconnectToken);
             finishUpdate(table);
             boolean pending = table.players().stream().anyMatch(player -> player.id().equals(playerId));
-            return new TableViews.LeaveView(pending, pending ? TableViews.TableView.from(table, playerId) : null);
+            return new TableViews.LeaveView(pending, pending ? tableView(table, playerId) : null);
         });
     }
 
@@ -591,9 +591,13 @@ public class TableService {
         if (player.accountId() != null) accountTables.remove(player.accountId(), table.id());
     }
 
+    private TableViews.TableView tableView(PokerTable table, UUID viewerId) {
+        return TableViews.TableView.from(table, viewerId, accounts::avatarInitial);
+    }
+
     private TableViews.SessionView session(PokerTable table, PlayerState player) {
         return new TableViews.SessionView(player.id(), player.reconnectToken(),
-                TableViews.TableView.from(table, player.id()));
+                tableView(table, player.id()));
     }
 
     private TableViews.AdminSettings settingsView(PokerSettings.Values values) {

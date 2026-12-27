@@ -556,3 +556,15 @@ it('shows the final rank immediately without suggesting another deal, buy-in or 
   expect(root.querySelector('.status-copy').textContent).not.toContain('下一局')
   expect(root.querySelector('.chip-manager-toggle,.start-button,.strategy-panel')).toBeNull()
 })
+
+it('shows the same mapped initial on distinct seats while preserving nicknames', () => {
+  localStorage.setItem('poker.portrait', 'fox')
+  mountRoom(tableWith([
+    seat('me', 'Alice', 2000, { avatarInitial: '小' }),
+    seat('bob', 'Bob', 2000, { seat: 1, avatarInitial: '小' }),
+    seat('guest', 'Carol', 2000, { seat: 2 })
+  ]))
+  for (const id of ['me', 'bob']) expect(root.querySelector(`[data-avatar="${id}"]`).textContent).toBe('小')
+  expect(root.querySelector('[data-avatar="guest"]').textContent).toBe('C')
+  expect([...root.querySelectorAll('.player-name')].map(el => el.textContent).sort()).toEqual(['Alice', 'Bob', 'Carol'])
+})

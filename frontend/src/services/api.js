@@ -105,10 +105,10 @@ export const api = {
   adminAccounts: (token) => request('/api/admin/accounts', {
     headers: { 'X-Admin-Token': token }
   }),
-  // patch 可含 nickname / loginCode，省略的字段保持不变
-  updateAdminAccount: (token, accountId, { nickname, loginCode }) => request(`/api/admin/accounts/${accountId}`, {
+  // patch 可含 nickname / loginCode / mappedName，省略的字段保持不变
+  updateAdminAccount: (token, accountId, { nickname, loginCode, mappedName }) => request(`/api/admin/accounts/${accountId}`, {
     method: 'PATCH', headers: { ...jsonHeaders, 'X-Admin-Token': token },
-    body: JSON.stringify({ nickname, loginCode })
+    body: JSON.stringify({ nickname, loginCode, mappedName })
   }),
   deleteAdminAccount: (token, accountId) => request(`/api/admin/accounts/${accountId}`, {
     method: 'DELETE', headers: { 'X-Admin-Token': token }

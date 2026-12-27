@@ -74,7 +74,7 @@ class AdminAccountTest {
         AccountViews.AccountSession account = accounts.create("Editable");
 
         AccountViews.AdminAccountUpdate updated = controller.updateAccount("secret", account.accountId(),
-                new Requests.AdminUpdateAccount("Renamed", "mmmm-nnnn-pppp"));
+                new Requests.AdminUpdateAccount("Renamed", "mmmm-nnnn-pppp", null));
         assertThat(updated.account().nickname()).isEqualTo("Renamed");
         assertThat(updated.account().chips()).isEqualTo(account.profile().chips());
         assertThat(updated.loginCode()).isEqualTo("MMMM-NNNN-PPPP");
@@ -94,5 +94,30 @@ class AdminAccountTest {
         assertThatThrownBy(() -> mapper.readValue(
                 "{\"nickname\":\"New\",\"chips\":9000}", Requests.AdminUpdateAccount.class))
                 .isInstanceOf(com.fasterxml.jackson.databind.JsonMappingException.class);
+    }
+
+    @Test
+    void sharedMappedNamesOnlyExposeTheInitialAndCanBeClearedIndependently() {
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        var settings = new PokerSettings((Path) null);
+        var file = temporaryDirectory.resolve("mapped.json");
+        var accounts = new AccountService(mapper, settings, file);
+        var alice = accounts.create("Alice");
+        var bob = accounts.create("Bob");
+        for (var account : java.util.List.of(alice, bob))
+            accounts.adminUpdate(account.accountId(), null, null, " 小明 ");
+        accounts.adminUpdate(alice.accountId(), "Ann", null, null);
+
+        var restored = new AccountService(mapper, settings, file);
+        var tables = new TableService(mock(SimpMessagingTemplate.class), settings, restored);
+        var host = tables.create("Friends", "Ann", alice.accountId(), alice.accountToken(), 2, false, 0, 2000);
+        var joined = tables.join(host.table().id(), "Bob", bob.accountId(), bob.accountToken(), 2000);
+        assertThat(joined.table().players()).extracting(TableViews.PlayerView::avatarInitial)
+                .containsExactly("小", "小");
+        assertThat(joined.table().players()).extracting(TableViews.PlayerView::nickname)
+                .containsExactlyInAnyOrder("Ann", "Bob");
+        restored.adminUpdate(alice.accountId(), null, null, "");
+        assertThat(restored.avatarInitial(alice.accountId())).isNull();
+        assertThat(restored.avatarInitial(bob.accountId())).isEqualTo("小");
     }
 }
