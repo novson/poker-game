@@ -54,10 +54,18 @@ public final class Requests {
                             UUID accountToken,
                             @Min(1) @Max(10_000_000) Integer buyIn) {}
     public record PauseCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken, @NotNull Boolean paused) {}
+    public record StartCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,
+                               Long handNumber, Boolean manual) {}
+    public record CancelStartCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,
+                                     @NotNull Long handNumber) {}
+
     public record PlayerCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken) {}
     /** 换座：seat 是 0 起的座位号，目标座位必须为空。 */
     public record SeatCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,
                               @Min(0) @Max(8) int seat) {}
+    public record ChipPlanCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,
+                                  @NotNull Long handNumber,
+                                  @NotNull com.example.poker.domain.PlayerState.PlanAction action, Integer target) {}
     public record ChipCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,
                               @Min(1) @Max(10_000_000) int amount) {}
     public record EmoteCommand(@NotNull UUID playerId, @NotNull UUID reconnectToken,

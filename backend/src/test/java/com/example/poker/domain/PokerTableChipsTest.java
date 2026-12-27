@@ -17,21 +17,69 @@ class PokerTableChipsTest {
         assertThat(alice.reserveChips()).isEqualTo(8_000);
         assertThat(alice.walletChips()).isZero();
 
-        table.cashOut(alice.id(), 500);
-        assertThat(alice.chips()).isEqualTo(1_500);
-        assertThat(alice.reserveChips()).isEqualTo(8_500);
+        assertThatThrownBy(() -> table.cashOut(alice.id(), 500)).hasMessageContaining("最高带入");
+        table.topUp(alice.id(), 2_000);
+        assertThatThrownBy(() -> table.cashOut(alice.id(), 4_000)).hasMessageContaining("最高带入");
+        alice.win(800);
+        assertThatThrownBy(() -> table.cashOut(alice.id(), 799)).hasMessageContaining("最高带入");
+        table.cashOut(alice.id(), 800);
+        assertThat(alice.chips()).isEqualTo(4_000);
+        assertThat(alice.reserveChips()).isEqualTo(6_800);
+    }
 
-        table.topUp(alice.id(), 500);
-        assertThat(alice.chips()).isEqualTo(2_000);
-        assertThat(alice.reserveChips()).isEqualTo(8_000);
+    @Test
+    void plansArePrivateAndUseTheFinalStackOnce() {
+        var table = new PokerTable(UUID.randomUUID(), "Friends", 2, 9000, 600, 1500, 2500, 10, 20, false);
+        var alice = table.join("Alice", 1500);
+        var bob = table.join("Bob", 5000);
+        table.topUp(bob.id(), 1000);
+        table.start(alice.id());
+        assertThatThrownBy(() -> table.planChips(alice.id(), 1, PlayerState.PlanAction.TOP_UP, 2501))
+                .isInstanceOf(IllegalArgumentException.class);
+        table.planChips(alice.id(), 1, PlayerState.PlanAction.TOP_UP, 2300);
+        table.planChips(bob.id(), 1, PlayerState.PlanAction.CASH_OUT, null);
+        var view = com.example.poker.dto.TableViews.TableView.from(table, bob.id());
+        assertThat(view.players().get(0).chipPlan()).isNull();
+        assertThat(alice.chips()).isEqualTo(1490);
+        table.act(alice.id(), ActionType.FOLD, null);
+        table.settleChipPlans();
+        table.settleChipPlans();
+        assertThat(alice.chips()).isEqualTo(2300);
+        assertThat(alice.totalBuyIn()).isEqualTo(2310);
+        assertThat(table.handNet(alice)).isEqualTo(-10);
+        assertThat(alice.status()).isEqualTo(PlayerStatus.FOLDED);
+        assertThat(alice.chipPlan()).isNull();
+        assertThat(bob.chips()).isEqualTo(2500);
+        assertThat(bob.reserveChips()).isEqualTo(2510);
+    }
 
-        table.cashOut(alice.id(), 1_000);
-        assertThat(alice.chips()).isEqualTo(1_000);
-        assertThat(alice.reserveChips()).isEqualTo(9_000);
-
-        table.cashOut(alice.id(), 1_000);
-        assertThat(alice.chips()).isZero();
-        assertThat(alice.reserveChips()).isEqualTo(10_000);
+    @Test
+    void refillsOnlyAfterThePotIsAwardedAndNeverCreatesChips() {
+        for (int bankroll : new int[]{1900, 3000, 9000}) {
+            var cards = java.util.List.of(
+                    new Card(Rank.TWO, Suit.CLUBS), new Card(Rank.ACE, Suit.HEARTS),
+                    new Card(Rank.TWO, Suit.DIAMONDS), new Card(Rank.ACE, Suit.CLUBS),
+                    new Card(Rank.KING, Suit.DIAMONDS), new Card(Rank.THREE, Suit.SPADES),
+                    new Card(Rank.FIVE, Suit.HEARTS), new Card(Rank.EIGHT, Suit.CLUBS),
+                    new Card(Rank.TEN, Suit.CLUBS), new Card(Rank.JACK, Suit.DIAMONDS),
+                    new Card(Rank.KING, Suit.CLUBS), new Card(Rank.QUEEN, Suit.SPADES));
+            var table = new PokerTable(UUID.randomUUID(), "Friends", 2, 9000, 600, 1500, 2500, 10, 20,
+                    false, 0, 0, () -> new Deck(cards), java.time.Clock.systemUTC());
+            var alice = table.join(UUID.randomUUID(), "Alice", bankroll == 9000 ? 3000 : 1700, bankroll);
+            var bob = table.join("Bob", 1500);
+            table.start(alice.id());
+            table.planChips(alice.id(), 1, PlayerState.PlanAction.TOP_UP, 2200);
+            table.planChips(alice.id(), 1, PlayerState.PlanAction.CANCEL, null);
+            table.act(alice.id(), ActionType.ALL_IN, null);
+            table.settleChipPlans();
+            assertThat(alice.chips()).isZero();
+            table.act(bob.id(), ActionType.CALL, null);
+            table.settleChipPlans();
+            assertThat(alice.chips()).isEqualTo(bankroll == 1900 ? 0 : 600);
+            assertThat(alice.goldChips()).isEqualTo(bankroll - 1500);
+            assertThat(alice.totalBuyIn()).isEqualTo(bankroll == 3000 ? 2100 : bankroll == 9000 ? 3000 : 1700);
+            assertThat(table.handNet(alice)).isEqualTo(-1500);
+        }
     }
 
     @Test
@@ -64,7 +112,7 @@ class PokerTableChipsTest {
         assertThatThrownBy(() -> table.join("Carol", 500)).hasMessageContaining("最低带入 1000");
         assertThatThrownBy(() -> table.join("Carol", 11_000)).hasMessageContaining("账号可用筹码不足");
         assertThatThrownBy(() -> table.topUp(alice.id(), 2_001)).hasMessageContaining("最高带入");
-        assertThatThrownBy(() -> table.cashOut(alice.id(), 1_500)).hasMessageContaining("至少 1000");
+        assertThatThrownBy(() -> table.cashOut(alice.id(), 1_500)).hasMessageContaining("最高带入");
 
         table.start(alice.id());
         assertThatThrownBy(() -> table.topUp(bob.id(), 500)).hasMessageContaining("两局之间");

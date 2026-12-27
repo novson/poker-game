@@ -44,7 +44,8 @@ public final class TableViews {
                              boolean winner, List<String> bestCards, List<String> cards,
                              boolean leaving, boolean timedOut,
                              int squidMarkers, boolean squidId, int squidDebt,
-                             int buyIn, Integer walletChips, Integer goldChips, TableForm.Stats form) {}
+                             int buyIn, Integer walletChips, Integer goldChips, TableForm.Stats form,
+                             PlayerState.ChipPlan chipPlan, String chipNotice) {}
 
     /** 鱿鱼游戏状态：桌上还剩多少标记、赔付欠了多少。 */
     public record SquidView(boolean enabled, int markerTotal, int markersRemaining, int penaltyBigBlinds,
@@ -87,7 +88,7 @@ public final class TableViews {
                             int minRaise, long actionDeadline, int actionTimeSeconds,
                             List<Integer> pots, String message,
                             List<String> communityCards, List<PlayerView> players, long version,
-                            long showdownHoldUntil, boolean canShowCards, boolean isOwner,
+                            long showdownHoldUntil, boolean canShowCards, boolean isOwner, boolean autoStartCancelled,
                             boolean settlementOpen, boolean canSettle, SettlementView settlement,
                             SquidView squid, PokerTable.AiAction lastAiAction, PokerTable.HandReview lastHand, AiProfile aiProfile,
                             String myHandCategory, boolean enhancedAnimations, Tournament.View tournament,
@@ -135,7 +136,9 @@ public final class TableViews {
                         player.totalBuyIn(),
                         betweenHands && !table.isTournament() && player.id().equals(viewerId) ? player.walletChips() : null,
                         betweenHands && !table.isTournament() && player.id().equals(viewerId) ? player.goldChips() : null,
-                        player.form().stats());
+                        player.form().stats(),
+                        player.id().equals(viewerId) ? player.chipPlan() : null,
+                        player.id().equals(viewerId) ? player.chipNotice() : null);
             }).toList();
             return new TableView(table.id(), table.name(), table.maxPlayers(), table.privateTable(),
                     table.totalChips(), table.minBuyIn(), table.defaultBuyIn(), table.maxBuyIn(),
@@ -145,7 +148,7 @@ public final class TableViews {
                     table.pots(), table.message(),
                     table.communityCards().stream().map(Card::toString).toList(), playerViews, table.version(),
                     table.showdownHoldUntilEpochMillis(), table.canShowCards(viewerId),
-                    table.isOwner(viewerId),
+                    table.isOwner(viewerId), table.autoStartCancelled(),
                     table.settlementOpen(), table.canSettle(viewerId),
                     table.settlementOpen() ? SettlementView.from(table.settlementPlan()) : null,
                     squidView(table), table.lastAiAction(), table.lastHandFor(viewerId),

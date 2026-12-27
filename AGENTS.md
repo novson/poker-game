@@ -121,7 +121,10 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - `pay()` 扣桌上、累 streetBet 与 handBet，扣到 0 自动转 ALL_IN。
 - `win()` 直接加桌上（不算钱包；`seatUpdates` 和 `saveSeats` 在两局之间把 `goldChips()` 写回账号）。
 - `topUp/cashOut` 只在两局之间（`ensureBetweenHands`）可调、只在桌上 ↔ 比赛备用之间转，且桌上不能跌破 `minBuyIn`；
-  **补码不能动钱包**。
+  手动补码只能使用备用，回收金额必须等于桌上超过 maxBuyIn 的部分。
+- 局中可预约补到目标或回收到上限，手数必须一致，后一次预约替换前一次。
+  结算时先处理离桌赔付，再执行一次预约。朋友局实际参赛者桌上归零时自动补至 minBuyIn。
+  预约补码与归零补码优先用备用，不足部分从钱包追加并计入累计带入。余额不足时不做部分划转。
 - **追加带入** `PokerTable.rebuy(playerId, amount)`：局间从钱包再拿一笔进比赛备用，`totalBuyIn += amount`。
   `POST /api/tables/{id}/chips/rebuy`，错误：「钱包金币不足」「必须大于 0」。
 - **钱包只在真缺钱时才露面**（2026-11-29 UX 收敛）：
@@ -281,7 +284,8 @@ B=http://localhost:8080          # 以下所有示例的基点
 | POST | `/api/tables/{id}/seat` | `playerId+token` | 换座到空座位（只能两局之间） |
 | POST | `/api/tables/{id}/chips/top-up` | `playerId+token+amount` | 桌上补码（比赛备用 → 桌上），只能两局之间 |
 | POST | `/api/tables/{id}/chips/rebuy` | `playerId+token+amount` | 追加带入（钱包 → 比赛备用），累计带入同步加，只能两局之间 |
-| POST | `/api/tables/{id}/chips/cash-out` | `playerId+token` | 回收（桌上 → 备用） |
+| POST | `/api/tables/{id}/chips/cash-out` | `playerId+token` | 回收超出最高带入的部分至备用 |
+| POST | `/api/tables/{id}/chips/plan` | `playerId+token` | 本手预约，传 handNumber 和 action（TOP_UP 另传 target、CASH_OUT 或 CANCEL） |
 | POST | `/api/tables/{id}/emotes` | `playerId+token` | 发送快捷语音、表情或定向道具 |
 | POST | `/api/tables/{id}/show-cards` | `playerId+token` | 获胜者主动亮出底牌（**仅本手赢家**，弃牌获胜时牌局会保留 5 秒） |
 | POST | `/api/tables/{id}/settlement` | `playerId+token` | 本局试算开关（**仅创建人**），打开后所有人可见 |
@@ -536,7 +540,7 @@ curl -X POST $B/api/tables/$TABLE_ID/chips/top-up \
 curl -X POST $B/api/tables/$TABLE_ID/chips/cash-out \
   -H 'Content-Type: application/json' \
   -d "{\"playerId\":\"$PID\",\"reconnectToken\":\"$RT\",\"amount\":1500}"
-# → TableView；反向搬运。只能全部回收或留下 ≥ minBuyIn
+# → TableView；反向搬运。仅可回收 chips - maxBuyIn 的正差额
 
 # 9. 发语音表情 —— 只广播事件，不改变牌桌状态
 curl -X POST $B/api/tables/$TABLE_ID/emotes \
@@ -928,8 +932,8 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 - 赔付筹码不足时**不允许开始下一局**，必须先结清赔付。
 - **罚金从比赛筹码扣、钱包不自动扣（2026-11-29）**：`paySquidObligation()` 对真人和 AI 一律
   `allowReserve=true`，按 桌上 → 比赛备用 的顺序自动扣（备用本来就是这场比赛的钱，不必让真人多点一次结算）。
-  比赛筹码赔光还不够的记成欠款：**钱包还有钱 → 欠款挂着**，等 TA「追加带入 → 补码 → 结算赔付」；
-  **比赛筹码和钱包都空 → 剩余部分免除**（挂账只会把牌桌锁死，没有任何路径能收到这笔钱）。
+  朋友局在所有底池派完后计算罚金，比赛筹码不足时从钱包追加差额。未付清的余额阻止开局，结算离桌后免除余款。
+  全桌赔付处理完再执行预约和归零补码。私人桌仅在已预约补码时自动追加，耗尽后仍免除余款。
 - **欠款人离桌**：`settleSquidDebtBeforeLeaving()` 先把钱包全部调进备用（`rebuy(wallet)`），再用全部筹码付清，
   付不清的免除。
 - 一轮结束后标记清空、标记池恢复，机制**重复**。

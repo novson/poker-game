@@ -85,6 +85,64 @@ class PokerTableSquidTest {
     }
 
     @Test
+    void awardsSidePotBeforePenaltyThenAppliesBothPlansOnce() {
+        var cards = List.of(
+                card(Rank.ACE, Suit.SPADES), card(Rank.KING, Suit.SPADES), card(Rank.QUEEN, Suit.SPADES),
+                card(Rank.ACE, Suit.HEARTS), card(Rank.KING, Suit.HEARTS), card(Rank.QUEEN, Suit.HEARTS),
+                card(Rank.JACK, Suit.CLUBS), card(Rank.TWO, Suit.CLUBS), card(Rank.FIVE, Suit.HEARTS),
+                card(Rank.EIGHT, Suit.DIAMONDS), card(Rank.TEN, Suit.SPADES), card(Rank.NINE, Suit.CLUBS),
+                card(Rank.TEN, Suit.CLUBS), card(Rank.THREE, Suit.SPADES));
+        var table = new PokerTable(UUID.randomUUID(), "朋友局", 3, 9000, 600, 1500, 2500,
+                10, 20, true, 1, 60, () -> new Deck(cards), clock);
+        var alice = table.join("Alice", 600);
+        var bob = table.join("Bob", 1500);
+        var carol = table.join("Carol", 1500);
+        table.start(alice.id());
+        table.planChips(alice.id(), 1, PlayerState.PlanAction.CASH_OUT, null);
+        table.planChips(carol.id(), 1, PlayerState.PlanAction.TOP_UP, 2300);
+        shoveToShowdown(table);
+        table.settleChipPlans();
+        table.settleChipPlans();
+        // Alice 收到主池 1800 和两笔 1200，再回收超出上限的 1700。
+        assertThat(alice.chips()).isEqualTo(2500);
+        assertThat(alice.reserveChips()).isEqualTo(1700);
+        // Bob 的边池 1800 足以支付，钱包不应被动用。
+        assertThat(bob.chips()).isEqualTo(600);
+        assertThat(bob.totalBuyIn()).isEqualTo(1500);
+        assertThat(carol.chips()).isEqualTo(2300);
+        assertThat(carol.totalBuyIn()).isEqualTo(5000);
+        assertThat(table.handNet(carol)).isEqualTo(-2700);
+        assertThat(alice.goldChips() + bob.goldChips() + carol.goldChips()).isEqualTo(27000);
+    }
+
+    @Test
+    void paysBothRecipientsBeforeRefillingAndBlocksAnUnpaidBalance() {
+        for (int funds : List.of(1800, 2600, 5000)) {
+            var table = new PokerTable(UUID.randomUUID(), "朋友局", 3, 9000, 600, 1500, 2500,
+                    10, 20, false, true, 2, 60);
+            var alice = table.join(UUID.randomUUID(), "Alice", 1500, funds);
+            var bob = table.join("Bob");
+            var carol = table.join("Carol");
+            table.start(alice.id());
+            foldToWinner(table, bob);
+            table.settleChipPlans();
+            table.start(alice.id());
+            foldToWinner(table, carol);
+            table.settleChipPlans();
+            int loss = 2400 + alice.handBet();
+            assertThat(table.squidDebt(alice.id())).isEqualTo(Math.max(0, loss - funds));
+            assertThat(alice.chips()).isEqualTo(funds == 5000 ? 600 : 0);
+            assertThat(alice.goldChips() + bob.goldChips() + carol.goldChips()).isEqualTo(funds + 18000);
+            if (funds == 1800) {
+                assertThatThrownBy(() -> table.start(alice.id())).hasMessageContaining("尚未结清");
+                alice.requestLeave();
+                table.settleDepartingDebts();
+                assertThat(table.squidPenaltyPending()).isFalse();
+            }
+        }
+    }
+
+    @Test
     void theSoleMainPotWinnerTakesAMarker() {
         PokerTable table = squidTable(2, 50_000, 3, 2);
         PlayerState alice = table.join("Alice");
@@ -191,7 +249,7 @@ class PokerTableSquidTest {
     void aSquidWithoutEnoughChipsBlocksTheNextHand() {
         // 罚金 50 BB = 1000 筹码，鱿鱼桌上只有 200 筹码 → 赔不完
         PokerTable table = squidTable(2, 50_000, 2, 50);
-        PlayerState alice = table.join("Alice", 200);
+        PlayerState alice = table.join(UUID.randomUUID(), "Alice", 200, 300);
         PlayerState bob = table.join("Bob");
 
         table.start(alice.id());
@@ -209,7 +267,9 @@ class PokerTableSquidTest {
 
     @Test
     void toppingUpLetsTheSquidSettleThePenaltyAndTheRoundRepeats() {
-        PokerTable table = squidTable(2, 50_000, 2, 50);
+        // 私人桌未预约时仍可手动追加并清偿。
+        PokerTable table = new PokerTable(UUID.randomUUID(), "私人桌", 2, 50_000, 10,
+                50_000, 50_000, 10, 20, true, true, 2, 50);
         PlayerState alice = table.join("Alice", 200);
         PlayerState bob = table.join("Bob");
 
@@ -371,7 +431,7 @@ class PokerTableSquidTest {
     void anUnsettledPenaltyKeepsItsOutstandingAmountInTheDetails() {
         // 罚金 50 BB = 1000 筹码，鱿鱼桌上只有 200 筹码 → 只赔得起一部分
         PokerTable table = squidTable(2, 50_000, 2, 50);
-        PlayerState alice = table.join("Alice", 200);
+        PlayerState alice = table.join(UUID.randomUUID(), "Alice", 200, 300);
         PlayerState bob = table.join("Bob");
 
         table.start(alice.id());
@@ -462,7 +522,9 @@ class PokerTableSquidTest {
 
     @Test
     void settlingThePenaltyKeepsTheHandResultInTheMessage() {
-        PokerTable table = squidTable(2, 50_000, 2, 50);
+        // 私人桌未预约时仍可手动追加并清偿。
+        PokerTable table = new PokerTable(UUID.randomUUID(), "私人桌", 2, 50_000, 10,
+                50_000, 50_000, 10, 20, true, true, 2, 50);
         PlayerState alice = table.join("Alice", 200);
         PlayerState bob = table.join("Bob");
 

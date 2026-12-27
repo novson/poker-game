@@ -58,7 +58,7 @@ class TableServiceAccountSyncTest {
     }
 
     @Test
-    void leavingDebtorUpdatesBothAccountsAndTheSameHandOnDisk() {
+    void automaticPenaltyUpdatesBothAccountsBeforeDeparture() {
         var settings = new PokerSettings((Path) null);
         var mapper = new ObjectMapper().findAndRegisterModules();
         Path file = directory.resolve("settlement.json");
@@ -77,7 +77,7 @@ class TableServiceAccountSyncTest {
                 service.act(id, a.playerId(), a.reconnectToken(), ActionType.CALL, null);
             service.act(id, b.playerId(), b.reconnectToken(), ActionType.FOLD, null);
         }
-        assertThat(reloadChips(mapper, settings, file, bob)).isEqualTo(9000);
+        assertThat(reloadChips(mapper, settings, file, bob)).isEqualTo(8970);
         service.leave(id, b.playerId(), b.reconnectToken());
         var saved = new AccountService(mapper, settings, file);
         var winner = saved.profile(alice.accountId(), alice.accountToken());

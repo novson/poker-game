@@ -18,6 +18,7 @@ function tableWith(players, extra = {}) {
     canSettle: false, settlementOpen: false, settlement: null, players, ...extra }
 }
 
+let chipPlans
 let actions, app, root, started, chipCalls, seatCalls, rebuyCalls
 
 function mountRoom(table, playerId = 'me') {
@@ -26,6 +27,7 @@ function mountRoom(table, playerId = 'me') {
   actions = []
   started = []
   chipCalls = []
+  chipPlans = []
   seatCalls = []
   rebuyCalls = []
   app = createApp({
@@ -34,6 +36,7 @@ function mountRoom(table, playerId = 'me') {
       onAction: value => actions.push(value),
       onStart: () => started.push(true),
       onChips: (type, amount) => chipCalls.push({ type, amount }),
+      onPlanChips: plan => chipPlans.push(plan),
       onChangeSeat: (seat) => seatCalls.push(seat),
       onRebuy: (amount) => rebuyCalls.push(amount)
     })
@@ -187,7 +190,7 @@ describe('starting the next hand', () => {
     root.querySelector('.chip-manager-toggle').click()
     await new Promise(resolve => setTimeout(resolve, 0))
     const field = [...root.querySelectorAll('.bankroll-actions label')]
-      .find(item => item.textContent.includes('调整金额'))
+      .find(item => item.textContent.includes('补码金额'))
     const input = field.querySelector('input')
     expect(input.getAttribute('step')).toBe('1')
     input.value = '5000'
@@ -567,4 +570,39 @@ it('shows the same mapped initial on distinct seats while preserving nicknames',
   for (const id of ['me', 'bob']) expect(root.querySelector(`[data-avatar="${id}"]`).textContent).toBe('小')
   expect(root.querySelector('[data-avatar="guest"]').textContent).toBe('C')
   expect([...root.querySelectorAll('.player-name')].map(el => el.textContent).sort()).toEqual(['Alice', 'Bob', 'Carol'])
+})
+
+it('offers one exact cash-out only above the table cap', async () => {
+  const table = reactive(tableWith([seat('me', 'Alice', 2500), seat('bob', 'Bob', 1500)],
+    { minBuyIn: 600, defaultBuyIn: 1500, maxBuyIn: 2500 }))
+  mountRoom(table)
+  root.querySelector('.chip-manager-toggle').click()
+  await nextTick()
+  expect(root.querySelector('.cash-excess')).toBeNull()
+  table.players[0].chips = 3210
+  await nextTick()
+  root.querySelector('.cash-excess').click()
+  expect(chipCalls).toEqual([{ type: 'CASH_OUT', amount: 710 }])
+})
+
+it('uses the table defaults and sends only a one-hand plan during play', async () => {
+  const table = reactive(tableWith([seat('me', 'Alice', 900), seat('bob', 'Bob', 1500)],
+    { phase: 'FLOP', minBuyIn: 600, defaultBuyIn: 1500, maxBuyIn: 2500 }))
+  mountRoom(table)
+  root.querySelector('.plan-toggle').click()
+  await nextTick()
+  const field = root.querySelector('.chip-plan input')
+  expect([field.min, field.value, field.max]).toEqual(['600', '1500', '2500'])
+  field.value = '2300'
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  root.querySelector('.chip-plan .gold').click()
+  expect(chipPlans).toEqual([{ action: 'TOP_UP', target: 2300, handNumber: 1 }])
+  expect(chipCalls).toEqual([])
+  table.players[0].chipPlan = chipPlans[0]
+  await nextTick()
+  root.querySelector('.plan-toggle').click()
+  await nextTick()
+  root.querySelector('.chip-plan > button:last-child').click()
+  expect(chipPlans[1].action).toBe('CANCEL')
 })

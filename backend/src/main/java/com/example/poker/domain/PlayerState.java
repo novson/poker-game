@@ -35,6 +35,18 @@ public final class PlayerState {
     private int totalBuyIn;
     /** 钱包里没带上桌的金币（只有自己看得到）。AI 恒为 0。 */
     private int walletChips;
+    public enum PlanAction { TOP_UP, CASH_OUT, CANCEL }
+    public record ChipPlan(PlanAction action, int target) {}
+    private ChipPlan chipPlan;
+    private String chipNotice;
+
+    public ChipPlan chipPlan() { return chipPlan; }
+    public String chipNotice() { return chipNotice; }
+    void plan(ChipPlan next) { chipPlan = next; }
+    void reportChips(String notice) {
+        chipNotice = chipNotice == null ? notice : chipNotice + "；" + notice;
+    }
+
     /** 鱿鱼游戏：本轮已拿到的鱿鱼标记数量（可以累计）。 */
     private int squidMarkers;
     private PlayerStatus status = PlayerStatus.SITTING;
@@ -124,6 +136,7 @@ public final class PlayerState {
     public List<Card> holeCards() { return List.copyOf(holeCards); }
 
     public void startHand() {
+        chipNotice = null;
         timedOut = false;
         streetBet = 0;
         handBet = 0;
@@ -151,7 +164,7 @@ public final class PlayerState {
         if (amount > reserveChips) throw new IllegalArgumentException("可用备用筹码不足");
         reserveChips -= amount;
         chips += amount;
-        sit();
+        if (holeCards.isEmpty()) sit();
     }
 
     public void cashOut(int amount) {
@@ -159,7 +172,7 @@ public final class PlayerState {
         if (amount > chips) throw new IllegalArgumentException("牌桌筹码不足");
         chips -= amount;
         reserveChips += amount;
-        sit();
+        if (holeCards.isEmpty()) sit();
     }
 
     /**

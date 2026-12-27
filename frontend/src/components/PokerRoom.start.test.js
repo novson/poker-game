@@ -28,7 +28,7 @@ function mountRoom(table, controls = {}) {
   app = createApp({
     render: () => h(PokerRoom, {
       table, playerId: 'me', ...state, refreshing: false,
-      onStart: () => { startCalls++ }
+      onStart: state.onStart ?? (() => { startCalls++ })
     })
   })
   app.mount(root)
@@ -193,4 +193,40 @@ it('stops automatic dealing on pause and uses the shorter delay only on fast han
   expect(root.querySelector('.start-button').textContent).toContain('3 秒')
   await vi.advanceTimersByTimeAsync(3000)
   expect(startCalls).toBe(1)
+})
+
+it.each(['WAITING', 'SHOWDOWN'])('keeps %s cancelled across busy changes and reloads', async phase => {
+  vi.useFakeTimers()
+  const table = reactive(tableWith({ isOwner: true, phase,
+    showdownHoldUntil: phase === 'SHOWDOWN' ? Date.now() - 1000 : 0 }))
+  const cancel = vi.fn()
+  const state = mountRoom(table, { onCancelAutoStart: cancel })
+  root.querySelector('.cancel-countdown').click()
+  await nextTick()
+  expect(cancel).toHaveBeenCalledWith(4)
+  state.busy = true
+  await nextTick()
+  state.busy = false
+  await nextTick()
+  vi.advanceTimersByTime(15000)
+  await nextTick()
+  expect(startCalls).toBe(0)
+  app.unmount()
+  root.remove()
+  table.autoStartCancelled = true
+  const start = vi.fn()
+  mountRoom(table, { onStart: start })
+  vi.advanceTimersByTime(15000)
+  await nextTick()
+  expect(start).not.toHaveBeenCalled()
+  root.querySelector('.start-button').click()
+  expect(start).toHaveBeenCalledWith(true, 4)
+  table.handNumber++
+  table.autoStartCancelled = false
+  table.phase = 'SHOWDOWN'
+  table.showdownHoldUntil = Date.now() + 5000
+  await nextTick()
+  vi.advanceTimersByTime(11000)
+  await nextTick()
+  expect(start).toHaveBeenLastCalledWith(false, 5)
 })

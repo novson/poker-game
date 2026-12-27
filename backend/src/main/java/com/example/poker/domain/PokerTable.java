@@ -172,6 +172,7 @@ public final class PokerTable {
     private int currentBet;
     private int minRaise;
     private long handNumber;
+    private boolean chipSettlementPending;
     private String message = "等待玩家加入";
     private Instant turnStartedAt;
     private final Set<UUID> showdownWinnerIds = new HashSet<>();
@@ -185,6 +186,17 @@ public final class PokerTable {
     private final Map<UUID, Integer> handStartingBuyIns = new HashMap<>();
     private final Map<UUID, Integer> handStartingTotals = new HashMap<>();
     private UUID ownerPlayerId;
+    private boolean autoStartCancelled;
+
+    public boolean autoStartCancelled() { return autoStartCancelled; }
+
+    public synchronized void cancelAutoStart(UUID playerId, long expectedHand) {
+        if (privateTable || !isOwner(playerId)) throw new IllegalStateException("只有朋友局房主可以取消倒计时");
+        if (expectedHand != handNumber || (phase != GamePhase.WAITING && phase != GamePhase.SHOWDOWN))
+            throw new IllegalStateException("牌局已变化，请刷新后重试");
+        autoStartCancelled = true;
+    }
+
     private boolean settlementOpen;
 
     // ===== 鱿鱼游戏 =====
@@ -660,11 +672,66 @@ public final class PokerTable {
         requireCashTable();
         ensureBetweenHands();
         PlayerState player = requirePlayer(playerId);
-        int remaining = player.chips() - amount;
-        if (remaining != 0 && remaining < minBuyIn)
-            throw new IllegalArgumentException("回收后需保留至少 " + minBuyIn + "，或一次全部回收");
+        if (player.chips() <= maxBuyIn || amount != player.chips() - maxBuyIn)
+            throw new IllegalArgumentException("只能将超过最高带入 " + maxBuyIn + " 的部分一次回收");
         player.cashOut(amount);
         message = player.nickname() + " 回收筹码 " + amount;
+    }
+
+    public synchronized void planChips(UUID playerId, long hand, PlayerState.PlanAction action, Integer target) {
+        requireCashTable();
+        PlayerState p = requirePlayer(playerId);
+        if (hand != handNumber || phase == GamePhase.WAITING || phase == GamePhase.SHOWDOWN || p.leaving())
+            throw new IllegalStateException("只能预约当前进行中的一手");
+        switch (action) {
+            case CANCEL -> p.plan(null);
+            case CASH_OUT -> p.plan(new PlayerState.ChipPlan(action, maxBuyIn));
+            case TOP_UP -> {
+                if (target == null || target < minBuyIn || target > maxBuyIn)
+                    throw new IllegalArgumentException("目标筹码应在 " + minBuyIn + "–" + maxBuyIn + " 之间");
+                p.plan(new PlayerState.ChipPlan(action, target));
+            }
+        }
+    }
+
+    // 派彩、离桌债务处理后，写入账户和牌桌快照前，仅执行一次。
+    public synchronized void settleChipPlans() {
+        if (!chipSettlementPending || phase != GamePhase.SHOWDOWN) return;
+        chipSettlementPending = false;
+        for (PlayerState p : players) {
+            var plan = p.chipPlan();
+            p.plan(null);
+            if (p.ai() || p.leaving()) continue;
+            if (squidDebt(p.id()) > 0) {
+                p.reportChips("鱿鱼罚金还欠 " + squidDebt(p.id()) + "，暂停补码");
+                continue;
+            }
+            if (plan != null && plan.action() == PlayerState.PlanAction.CASH_OUT) {
+                int excess = p.chips() - maxBuyIn;
+                if (excess > 0) p.cashOut(excess);
+                p.reportChips(excess > 0 ? "已回收 " + excess + " 至备用" : "未超过上限，无需回收");
+            } else if (plan != null) {
+                if (p.chips() >= plan.target()) p.reportChips("已达到目标，无需补码");
+                else if (!fundStack(p, plan.target())) p.reportChips("余额不足，未补到预约目标");
+            }
+            if (!privateTable && p.chips() == 0 && p.holeCards().size() == 2) {
+                if (p.goldChips() < minBuyIn) {
+                    p.reportChips("剩余 " + p.goldChips() + "，不足最低带入 " + minBuyIn);
+                } else {
+                    fundStack(p, minBuyIn);
+                }
+            }
+        }
+    }
+
+    private boolean fundStack(PlayerState p, int target) {
+        int amount = target - p.chips();
+        int extra = Math.max(0, amount - p.reserveChips());
+        if (extra > p.walletChips()) return false;
+        if (extra > 0) p.rebuy(extra);
+        p.drawFromReserve(amount);
+        p.reportChips("已补到 " + target + (extra > 0 ? "，钱包追加 " + extra : ""));
+        return true;
     }
 
     public synchronized void start(UUID playerId) {
@@ -688,6 +755,7 @@ public final class PokerTable {
         if (eligible < 2) throw new IllegalStateException("至少需要两名还有筹码的玩家");
 
         handNumber++;
+        autoStartCancelled = false;
         handEvents.clear();
         lastAiAction = null;
         phase = GamePhase.PRE_FLOP;
@@ -937,6 +1005,7 @@ public final class PokerTable {
         List<PotAward> awards = new ArrayList<>();
         int previous = 0;
         int potIndex = 0;
+        PlayerState mainWinner = null;
         for (int level : levels) {
             List<PlayerState> contributors = players.stream().filter(player -> player.handBet() >= level).toList();
             int amount = (level - previous) * contributors.size() + (previous == 0 ? antePot : 0);
@@ -960,13 +1029,15 @@ public final class PokerTable {
                 });
                 String label = potIndex == 0 ? "主池" : "边池 " + potIndex;
                 // 只有唯一赢下主池的人才拿鱿鱼标记；主池平分、只赢边池都不算
-                if (potIndex == 0 && winners.size() == 1) grantSquidMarker(winners.get(0));
+                if (potIndex == 0 && winners.size() == 1) mainWinner = winners.get(0);
                 potIndex++;
                 String names = winners.stream().map(PlayerState::nickname).reduce((a, b) -> a + "、" + b).orElse("");
                 results.add(names + " 以" + best.category().label() + "赢得" + label + " " + amount);
             }
             previous = level;
         }
+        // 边池和退回的未跟注筹码也可用于赔付。所有底池派完后才可以动用钱包。
+        if (mainWinner != null) grantSquidMarker(mainWinner);
         message = String.join("；", results);
         finishHand(runoutFrom, contenders.stream().map(PlayerState::id).toList(), awards);
     }
@@ -1045,6 +1116,7 @@ public final class PokerTable {
         pot = 0;
         // 鱿鱼提示拼到结果消息后面
         flushSquidNotice();
+        chipSettlementPending = !isTournament();
         // 不管是真摊牌还是别人全弃了，都留 5 秒让人看清楚结果，
         // 「开始下一局」不该立刻把刚结束的牌面顶掉。
         showdownHoldUntil = clock.instant().toEpochMilli() + (fastForward() ? 600 : SHOWDOWN_HOLD_MILLIS);
@@ -1105,6 +1177,17 @@ public final class PokerTable {
 
         int penalty = squidPenaltyAmount();
         for (PlayerState squid : squids) {
+            // 有多个收款人时一次追加全部缺口，追加带入不计作本手盈利。
+            boolean plannedTopUp = squid.chipPlan() != null
+                    && squid.chipPlan().action() == PlayerState.PlanAction.TOP_UP;
+            if (!squid.ai() && (!privateTable || plannedTopUp)) {
+                long shortage = (long) penalty * recipients.size() - squid.totalChips();
+                int extra = (int) Math.min(Math.max(0L, shortage), squid.walletChips());
+                if (extra > 0) {
+                    squid.rebuy(extra);
+                    squid.reportChips("钱包追加 " + extra + " 用于赔付");
+                }
+            }
             for (PlayerState recipient : recipients) {
                 if (squid.id().equals(recipient.id())) continue;
                 squidObligations.add(new SquidObligation(squid.id(), recipient.id(), penalty));
@@ -1151,11 +1234,8 @@ public final class PokerTable {
     /**
      * 执行一笔鱿鱼赔付，返回被免除的金额。
      *
-     * 罚金从比赛筹码（桌上 → 比赛备用）里扣，真人和 AI 一样自动扣：备用本来就是这场比赛的钱，
-     * 没必要让真人多点一次「结算赔付」。比赛筹码赔光还不够的记成欠款，玩家可以从钱包追加带入
-     * 再结清（界面上有「结算赔付」按钮）。
-     * 比赛筹码和钱包都一分不剩的，剩余部分免除：欠款人已经没有任何来源能赔，
-     * 挂着这笔账只会把牌桌锁死。收款人已不在桌上时义务作废（钱无处可交）。
+     * 朋友局在座者欠款保留到结清或离桌。私人桌沿用耗尽后免除余款的规则。
+     * 收款人已离桌时，剩余转账作废。
      */
     private int paySquidObligation(SquidObligation obligation, PlayerState squid,
                                    PlayerState recipient, boolean allowReserve) {
@@ -1173,7 +1253,7 @@ public final class PokerTable {
             squidPenaltyPaid.merge(squid.id(), payable, Integer::sum);
         }
         int waived = obligation.amount();
-        if (waived > 0 && allowReserve && squid.goldChips() == 0) {
+        if (waived > 0 && allowReserve && squid.goldChips() == 0 && (privateTable || squid.leaving())) {
             return obligation.waiveRemaining();
         }
         return 0;
@@ -1247,8 +1327,10 @@ public final class PokerTable {
     /** 标记池空了但赔付还没付清时的提示文案。 */
     public String squidPenaltyPrompt() {
         if (!squidPenaltyPending) return null;
-        String names = squidIds.stream().map(this::nicknameOf).reduce((a, b) -> a + "、" + b).orElse("");
-        return names + " 需要赔付（每人 " + squidPenaltyAmount() + " 筹码）才能开始下一局";
+        String debts = players.stream().filter(p -> squidDebt(p.id()) > 0)
+                .map(p -> p.nickname() + " 尚欠 " + squidDebt(p.id()))
+                .collect(java.util.stream.Collectors.joining("、"));
+        return debts + "，鱿鱼赔付未结清，暂停开局";
     }
 
     private void setCurrentTurnSeat(int seat) {

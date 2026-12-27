@@ -196,6 +196,17 @@ describe('鱿鱼游戏', () => {
     expect(squidCalls).toEqual([true])
   })
 
+  it('explains the exit option when no chips remain to pay a debt', async () => {
+    mountRoom(tableWith({
+      squid: squidState({ penaltyPending: true }),
+      players: [seat('me', 'Alice', 0, { goldChips: 0, squidDebt: 130 }), seat('bob', 'Bob', 2000)]
+    }))
+    await nextTick()
+    expect(root.querySelector('.squid-settle')).toBeNull()
+    expect(root.textContent).toContain('还欠 130')
+    expect(root.querySelector('.start-button')).toBeNull()
+  })
+
   it('does not offer the settle button to players without a debt', async () => {
     mountRoom(tableWith({
       squid: squidState({ penaltyPending: true }),

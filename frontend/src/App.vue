@@ -492,10 +492,10 @@ function applyTable(latest) {
   if (changed && latest.phase === 'SHOWDOWN' && !latest.tournament) loadAccountProfile(true)
 }
 
-async function updateTable(task) {
+async function updateTable(task, allowWhileBusy = false) {
   const id = table.value?.id
   const viewer = playerId.value
-  if (!id || busy.value) return
+  if (!id || (busy.value && !allowWhileBusy)) return
   pendingTasks.value++
   error.value = ''
   try {
@@ -575,8 +575,12 @@ function connect() {
   refresh()
 }
 
-async function start() {
-  await updateTable((id, viewer, token) => api.start(id, viewer, token))
+async function cancelAutoStart(handNumber) {
+  await updateTable((id, viewer, token) => api.cancelAutoStart(id, viewer, token, handNumber), true)
+}
+
+async function start(manual, handNumber) {
+  await updateTable((id, viewer, token) => api.start(id, viewer, token, handNumber, manual))
 }
 
 async function settle(open) {
@@ -616,6 +620,10 @@ async function leave() {
   }
   ++adviceRequest
   table.value = null; advice.value = null; playerId.value = ''; reconnectToken.value = ''; loadTables()
+}
+
+async function planChips(plan) {
+  await updateTable((id, viewer, token) => api.planChips(id, viewer, token, plan))
 }
 
 async function adjustChips(type, amount) {
@@ -818,7 +826,7 @@ onBeforeUnmount(() => {
   <PokerRoom ref="room" v-if="table" :table="display" :player-id="playerId" :advice="step ? null : advice"
     :river-step="step" :comeback="comeback" @skip-river="finish"
     :busy="busy" :connected="connected && tableSynced" :refreshing="refreshing"
-    @pause="pauseRace" @action="action" @chips="adjustChips" @rebuy="rebuy" @start="start" @emote="sendEmote" @leave="leave" @choose-ai="chooseAiTable" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
+    @pause="pauseRace" @action="action" @chips="adjustChips" @plan-chips="planChips" @rebuy="rebuy" @start="start" @cancel-auto-start="cancelAutoStart" @emote="sendEmote" @leave="leave" @choose-ai="chooseAiTable" @settle-leave="settleLeave" @settle="settle" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
   <main v-else class="lobby-shell">
     <nav class="brand">
       <div class="brand-lockup">
@@ -895,6 +903,7 @@ onBeforeUnmount(() => {
         </section>
         <p v-else id="create-buy-in-help" class="buy-in-help" :class="{ invalid: !createBuyIn.valid }">{{ createBuyIn.message || `本场比赛带入 ${createBuyIn.minimum}–${createBuyIn.maximum} · 账号金币 ${availableBalance}` }}</p>
         <div v-if="!settingsReady && !settingsLoading && !initializing" class="lobby-error" role="alert">金额规则加载失败，重试后即可入座。<button type="button" @click="loadSettings">重试</button></div>
+        <p v-if="!privateTable && !racing" class="buy-in-help"><template v-if="squidGame">先赔付鱿鱼罚金，</template>桌上归零后自动补到 {{ tableSettings.minBuyIn }}。先用比赛备用，差额从钱包追加。</p>
         <div class="table-options">
           <div class="motion-choice" role="group" aria-label="牌桌动画">
             <button v-for="full in [true, false]" :key="String(full)" type="button"
@@ -921,7 +930,7 @@ onBeforeUnmount(() => {
               <label>罚金（每个 BB）<input v-model.number="squidPenaltyBigBlinds" type="number" min="1" max="100" step="1" required /></label>
               <p>唯一赢下主池的玩家拿 1 个标记；标记发完后没有标记的人当鱿鱼，赔付给每个有标记的玩家各 {{ squidPenaltyBigBlinds }} 个 BB（AI 座位同样参与）。</p>
             </div>
-            <p v-if="!racing">比赛带入从账号金币里锁定，输光了可在局间从钱包追加；其余金币留在钱包不受影响。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前账号金币 {{ availableBalance }}。</p>
+            <p v-if="!racing">比赛带入从账号金币里锁定，预约补码时若备用不足，会从钱包追加差额。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前账号金币 {{ availableBalance }}。</p>
           </div>
         </details>
         <button class="gold wide create-submit" :disabled="entryBlocked || (!racing && !createBuyIn.valid)"><span>{{ seatPending ? '正在入座…' : initializing || settingsLoading ? '正在准备…' : largeEvent ? '参加 900 人主赛 · 100 桌开赛' : racing ? `参加 ${maxPlayers} 人锦标赛 · 对阵 ${maxPlayers - 1} 位 AI` : privateTable ? `创建 AI 私人桌 · ${aiPlayers} 位 AI` : '创建朋友牌桌' }}</span><b aria-hidden="true">→</b></button>
@@ -935,7 +944,7 @@ onBeforeUnmount(() => {
       <div v-if="tables.length" class="table-list">
         <article v-for="item in tables" :key="item.id" class="table-row">
           <div class="table-identity"><span class="table-monogram">R</span><span><strong>{{ item.name }}</strong><small><i class="phase-dot" :class="{ waiting: item.phase === 'WAITING' || item.phase === 'SHOWDOWN' }"></i>{{ item.phaseLabel }}</small></span></div>
-          <span class="table-stakes"><strong>{{ item.smallBlind }}/{{ item.bigBlind }} · {{ item.playerCount }}/{{ item.maxPlayers }} 人</strong><small>默认比赛带入 {{ item.totalChips }}</small></span>
+          <span class="table-stakes"><strong>{{ item.smallBlind }}/{{ item.bigBlind }} · {{ item.playerCount }}/{{ item.maxPlayers }} 人</strong><small>默认比赛带入 {{ item.totalChips }} · 输光自动补到 {{ item.minBuyIn }}（罚金优先，差额从钱包追加）</small></span>
           <label class="row-buy-in">比赛带入<input v-model.number="joinBuyIns[item.id]" type="number" :min="joinBuyIn(item).minimum" :max="joinBuyIn(item).maximum" step="1" :aria-invalid="!joinBuyIn(item).valid" :aria-describedby="`buy-in-${item.id}`" :disabled="!tableAvailability(item).available" /><small :id="`buy-in-${item.id}`" :class="{ invalid: !joinBuyIn(item).valid }">{{ joinBuyIn(item).message || `比赛带入 ${joinBuyIn(item).minimum}–${joinBuyIn(item).maximum}` }}</small></label>
           <button :disabled="entryBlocked || !!tablesError || !joinBuyIn(item).valid || !tableAvailability(item).available" @click="join(item)">{{ tableAvailability(item).label }} <span v-if="tableAvailability(item).available" aria-hidden="true">→</span></button>
         </article>

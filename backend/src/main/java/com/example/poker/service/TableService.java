@@ -323,9 +323,31 @@ public class TableService {
         });
     }
 
-    public TableViews.TableView start(UUID tableId, UUID playerId, UUID reconnectToken) {
+    public TableViews.TableView cancelAutoStart(UUID tableId, UUID playerId, UUID reconnectToken, long handNumber) {
         return withTable(tableId, table -> {
             table.authenticate(playerId, reconnectToken);
+            table.cancelAutoStart(playerId, handNumber);
+            publish(tableId);
+            return tableView(table, playerId);
+        });
+    }
+
+    public TableViews.TableView start(UUID tableId, UUID playerId, UUID reconnectToken) {
+        return start(tableId, playerId, reconnectToken, null, false);
+    }
+
+    public TableViews.TableView start(UUID tableId, UUID playerId, UUID reconnectToken,
+                                      Long handNumber, boolean manual) {
+        return withTable(tableId, table -> {
+            table.authenticate(playerId, reconnectToken);
+            if (!table.privateTable()) {
+                if (!table.isOwner(playerId)) throw new IllegalStateException("只有房主可以开局");
+                if (handNumber != null && handNumber != table.handNumber())
+                    throw new IllegalStateException("牌局已变化，请刷新后重试");
+                // 旧页面和其他设备的倒计时请求均不能覆盖房主已确认的取消。
+                if (table.autoStartCancelled() && (!manual || handNumber == null))
+                    return tableView(table, playerId);
+            }
             table.start(playerId);
             finishUpdate(table);
             return tableView(table, playerId);
@@ -375,6 +397,16 @@ public class TableService {
             table.authenticate(playerId, reconnectToken);
             table.rebuy(playerId, amount);
             finishUpdate(table);
+            return tableView(table, playerId);
+        });
+    }
+
+    public TableViews.TableView planChips(UUID tableId, UUID playerId, UUID token, long hand,
+                                          PlayerState.PlanAction action, Integer target) {
+        return withTable(tableId, table -> {
+            table.authenticate(playerId, token);
+            table.planChips(playerId, hand, action, target);
+            publish(tableId);
             return tableView(table, playerId);
         });
     }
@@ -489,6 +521,7 @@ public class TableService {
 
     private void finishUpdate(PokerTable table) {
         table.settleDepartingDebts();
+        table.settleChipPlans();
         var updates = seatUpdates(table);
         // Legacy JSON has no table checkpoint. Keep the seats intact if writing it fails.
         if (!accounts.durableTables(table)) accounts.saveSeats(updates);

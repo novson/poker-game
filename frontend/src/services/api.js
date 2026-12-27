@@ -56,14 +56,20 @@ export const api = {
   pause: (tableId, playerId, reconnectToken, paused) => request(`/api/tables/${tableId}/pause`, {
     method: 'POST', headers: jsonHeaders, keepalive: true, body: JSON.stringify({ playerId, reconnectToken, paused })
   }),
-  start: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}/start`, {
-    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken })
+  cancelAutoStart: (tableId, playerId, reconnectToken, handNumber) => request(`/api/tables/${tableId}/cancel-auto-start`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, handNumber })
+  }),
+  start: (tableId, playerId, reconnectToken, handNumber, manual) => request(`/api/tables/${tableId}/start`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, handNumber, manual })
   }),
   leave: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}/leave`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken })
   }),
   act: (tableId, playerId, reconnectToken, type, raiseTo) => request(`/api/tables/${tableId}/actions`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, type, raiseTo })
+  }),
+  planChips: (tableId, playerId, reconnectToken, plan) => request(`/api/tables/${tableId}/chips/plan`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...plan, playerId, reconnectToken })
   }),
   topUp: (tableId, playerId, reconnectToken, amount) => request(`/api/tables/${tableId}/chips/top-up`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken, amount })

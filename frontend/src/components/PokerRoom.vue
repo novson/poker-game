@@ -36,7 +36,7 @@ const props = defineProps({
   connected: Boolean,
   refreshing: Boolean
 })
-const emit = defineEmits(['pause', 'skip-river', 'action', 'chips', 'rebuy', 'start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
+const emit = defineEmits(['pause', 'skip-river', 'action', 'chips', 'plan-chips', 'rebuy', 'start', 'cancel-auto-start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
 const leavePanelOpen = ref(false)
 const standings = ref(null)
 const tournament = computed(() => props.table.tournament)
@@ -195,11 +195,21 @@ const topUpMaxHint = computed(() => {
   const cap = Number(props.table?.maxBuyIn) || 0
   return `补码 ${amount} 筹码，桌上变成 ${target}${target >= cap ? '（最高带入）' : ''}`
 })
-const canCashOut = computed(() => {
-  const remaining = (me.value?.chips || 0) - transferAmount.value
-  return transferAmount.value > 0 && remaining >= 0
-    && (remaining === 0 || remaining >= props.table.minBuyIn)
-})
+const cashExcess = computed(() => Math.max(0, (me.value?.chips || 0) - props.table.maxBuyIn))
+const planOpen = ref(false)
+const planTarget = ref(null)
+const validTarget = computed(() => Number.isInteger(planTarget.value)
+  && planTarget.value >= props.table.minBuyIn && planTarget.value <= props.table.maxBuyIn)
+function togglePlan() {
+  planTarget.value = me.value?.chipPlan?.action === 'TOP_UP' ? me.value.chipPlan.target : props.table.defaultBuyIn
+  planOpen.value = !planOpen.value
+}
+function submitPlan(action) {
+  if (betweenHands.value || props.busy || !props.connected || (action === 'TOP_UP' && !validTarget.value)) return
+  emit('plan-chips', { action, target: action === 'TOP_UP' ? planTarget.value : null, handNumber: props.table.handNumber })
+  planOpen.value = false
+}
+watch(() => [props.table.handNumber, betweenHands.value], () => { planOpen.value = false })
 // 追加带入：钱包里还有金币、且填的金额在 (0, 钱包] 之间
 const walletChips = computed(() => Number(me.value?.walletChips) || 0)
 // 比赛筹码真的不够继续了才需要动钱包（桌上不够最低带入、备用也补不回来）
@@ -230,12 +240,15 @@ const publicAutoDeadline = computed(() => {
 const publicAutoSeconds = computed(() => publicAutoDeadline.value
   ? Math.ceil(remainingUntil(publicAutoDeadline.value, actionNow.value) / 1000)
   : 0)
-const publicAutoCancelled = ref(false)
+const cancelledHand = ref(null)
+const handKey = computed(() => `${props.table.id}:${props.table.handNumber}`)
+const publicAutoCancelled = computed(() => !props.table.privateTable
+  && (props.table.autoStartCancelled || cancelledHand.value === handKey.value))
 const autoStartEmitted = ref(false)
 // 没有服务端保留时间戳时（旧状态/兜底），沿用原来的相对倒计时
 const autoStartSeconds = computed(() => {
   if (props.table.privateTable) return startButtonVisible.value && autoNext.value ? (tournament.value?.fastForward ? 1 : 3) : 0
-  if (publicAutoDeadline.value) return 0
+  if (publicAutoCancelled.value || publicAutoDeadline.value) return 0
   return startButtonVisible.value ? 10 : 0
 })
 const nextHandCountdown = computed(() => publicAutoDeadline.value
@@ -415,13 +428,12 @@ watch([autoStartSeconds, autoTimerEligible, () => props.busy, () => props.connec
     autoCountdown.value--
     if (autoCountdown.value <= 0) {
       clearAutoTimer()
-      emit('start')
+      if (!publicAutoCancelled.value) emit('start', false, props.table.handNumber)
     }
   }, 1000)
 }, { immediate: true })
-// 新一手/新保留窗口开始时，重置绝对倒计时的“已自动开”与取消状态
+// 新保留窗口只重置发送标记，取消状态始终按手数判断
 watch(() => `${props.table.id}:${props.table.handNumber}:${props.table.showdownHoldUntil}:${props.table.phase}`, () => {
-  publicAutoCancelled.value = false
   autoStartEmitted.value = false
 })
 // 绝对倒计时到 0：创建人在场且连接正常才自动开，只发一次
@@ -432,7 +444,7 @@ watch([publicAutoSeconds, publicShowdown, publicAutoReady, () => props.busy, () 
       || publicAutoCancelled.value || autoStartEmitted.value) return
     if (seconds > 0 || busy || !connected) return
     autoStartEmitted.value = true
-    emit('start')
+    emit('start', false, props.table.handNumber)
   }, { immediate: true })
 watch(myTurn, value => {
   if (value && effectsEnabled.value && navigator.vibrate) navigator.vibrate(70)
@@ -490,12 +502,14 @@ function startHand() {
   // 有人桌上没筹码时先确认一次：确定立即开始，取消则留时间等 TA 补码
   const prompt = topUpWaitPrompt(props.table)
   if (prompt && !window.confirm(prompt)) return
-  emit('start')
+  emit('start', true, props.table.handNumber)
 }
 
 function cancelAutoStart() {
-  if (publicAutoDeadline.value) publicAutoCancelled.value = true
-  else clearAutoTimer()
+  clearAutoTimer()
+  if (props.table.privateTable) return
+  cancelledHand.value = handKey.value
+  emit('cancel-auto-start', props.table.handNumber)
 }
 
 function clearAutoTimer() {
@@ -697,6 +711,10 @@ onBeforeUnmount(() => {
         <h1>{{ table.name }}</h1>
       </div>
       <div class="room-tools">
+        <button v-if="!betweenHands && !tournament && me && !me.leaving" type="button"
+          class="chip-manager-toggle plan-toggle" :aria-expanded="planOpen" @click="togglePlan">
+          {{ me.chipPlan ? '已预约' : '预约筹码' }}
+        </button>
         <button v-if="tournament && !tournament.champion" class="form-open pause-open" type="button"
           :disabled="busy || !connected || me?.leaving" @click="emit('pause', !tournament.paused)"
           :aria-label="tournament.paused ? '继续比赛' : '暂停并存档'">{{ tournament.paused ? '▶' : '暂停' }}</button>
@@ -712,6 +730,17 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <section v-if="planOpen && !betweenHands && !tournament && me && !me.leaving" class="leave-panel chip-plan" aria-label="预约筹码">
+      <header><strong>本手结束后调整</strong><button type="button" aria-label="关闭预约" @click="planOpen = false">×</button></header>
+      <p v-if="me.chipPlan">已预约{{ me.chipPlan.action === 'TOP_UP' ? '补到' : '回收到' }} {{ me.chipPlan.target }}</p>
+      <label>目标筹码（{{ table.minBuyIn }}–{{ table.maxBuyIn }}）
+        <input v-model.number="planTarget" type="number" inputmode="numeric" step="1" :min="table.minBuyIn" :max="table.maxBuyIn" />
+      </label>
+      <p><template v-if="table.squid">先结清鱿鱼罚金，再调整筹码。</template>结算后低于目标才补码，先用备用，不足部分从钱包追加。<template v-if="!table.privateTable">输光时至少尝试补到 {{ table.minBuyIn }}。</template></p>
+      <button class="gold" :disabled="busy || !connected || !validTarget" @click="submitPlan('TOP_UP')">预约补到 {{ planTarget }}</button>
+      <button class="ghost-button" :disabled="busy || !connected" @click="submitPlan('CASH_OUT')">超出时回收到 {{ table.maxBuyIn }}</button>
+      <button v-if="me.chipPlan" class="ghost-button" :disabled="busy || !connected" @click="submitPlan('CANCEL')">取消预约</button>
+    </section>
     <Standings ref="standings" :table="table" :viewer="playerId" />
     <section v-if="leavePanelOpen" class="leave-panel" aria-label="离桌选项">
       <header><strong>离开牌桌</strong><button type="button" aria-label="关闭离桌选项" @click="leavePanelOpen = false">×</button></header>
@@ -844,7 +873,8 @@ onBeforeUnmount(() => {
             </li>
           </ul>
         </div>
-        <button v-if="mySquidDebt > 0" class="gold squid-settle" type="button" :disabled="busy || !connected"
+        <p v-if="mySquidDebt > 0 && me.goldChips === 0" class="squid-warning">还欠 {{ mySquidDebt }}，余额已用完。请在离桌选项中结算离桌，剩余欠款将免除。</p>
+        <button v-else-if="mySquidDebt > 0" class="gold squid-settle" type="button" :disabled="busy || !connected"
           @click="emit('settle-squid')">结算鱿鱼赔付 {{ mySquidDebt }} 筹码</button>
       </div>
     </section>
@@ -1003,6 +1033,7 @@ onBeforeUnmount(() => {
         {{ place === 1 ? '♛ 恭喜夺冠！' : '你获得第 ' + place + ' 名' }} · {{ tournament.champion ? '本场战报' : '已淘汰，可继续观赛' }} ›
       </button>
       <div v-if="!tournament" class="bankroll-summary">
+        <span v-if="me.chipNotice" class="chip-notice">{{ me.chipNotice }}</span>
         <span>桌上 <strong>{{ me.chips }}</strong></span>
         <span>备用 <strong>{{ me.reserveChips }}</strong></span>
         <span>比赛筹码 <strong>{{ me.totalChips }}</strong></span>
@@ -1012,12 +1043,12 @@ onBeforeUnmount(() => {
           @click="chipManagerOpen = !chipManagerOpen">{{ chipManagerOpen ? '收起' : '管理筹码' }}</button>
       </div>
       <div v-if="chipManagerOpen" class="bankroll-actions">
-        <label>调整金额<input v-model.number="chipAmount" type="number" min="1" step="1" /></label>
+        <label>补码金额<input v-model.number="chipAmount" type="number" min="1" step="1" /></label>
         <button :disabled="busy || !connected || !canTopUp" @click="transfer('TOP_UP')">补码</button>
         <button class="top-up-max" :disabled="busy || !connected || !canTopUpMax"
           :title="topUpMaxHint" @click="transfer('TOP_UP', topUpMaxAmount)">补满</button>
-        <button :disabled="busy || !connected || !canCashOut" @click="transfer('CASH_OUT')">回收</button>
-        <button class="cash-all" :disabled="busy || !connected || !me.chips" @click="transfer('CASH_OUT', me.chips)">全部回收</button>
+        <button v-if="cashExcess > 0" class="cash-excess" :disabled="busy || !connected"
+          @click="transfer('CASH_OUT', cashExcess)">回收到 {{ table.maxBuyIn }}</button>
       </div>
       <!-- 追加带入只在「比赛筹码真的不够继续」时才出现：钱包有钱但这场的钱还够用时不该露出这个菜单 -->
       <div v-if="chipManagerOpen && rebuyNeeded && walletChips" class="bankroll-rebuy">
@@ -1025,7 +1056,7 @@ onBeforeUnmount(() => {
         <button class="rebuy" :disabled="busy || !connected || !canRebuy" @click="submitRebuy">追加带入</button>
         <small>钱包还有 {{ walletChips }}，追加 {{ rebuyAmount }} 进比赛备用（累计带入 {{ me.buyIn }} → {{ me.buyIn + (canRebuy ? Number(rebuyAmount) : 0) }}），之后用「补码」拿到桌上。</small>
       </div>
-      <small v-if="chipManagerOpen">只可在两局之间调整；桌上需保持 {{ table.minBuyIn }}–{{ table.maxBuyIn }}，也可全部回收暂时停手。累计带入 {{ me.buyIn }}，本局试算按它算盈亏。</small>
+      <small v-if="chipManagerOpen">只可在两局之间调整；补码范围为 {{ table.minBuyIn }}–{{ table.maxBuyIn }}，超过上限可一键回收到 {{ table.maxBuyIn }}。累计带入 {{ me.buyIn }}，本局试算按它算盈亏。</small>
       <small v-if="!tournament && table.privateTable && me.chips < table.minBuyIn" class="top-up-reminder">桌上筹码低于最低带入 {{ table.minBuyIn }}，自动下一局已暂停；补码后会自动恢复。</small>
       <small v-else-if="!tournament?.champion && table.privateTable && me.timedOut" class="top-up-reminder">上一手已超时，自动下一局已暂停；准备好后请手动开始。</small>
     </section>
@@ -1092,6 +1123,7 @@ onBeforeUnmount(() => {
       <div v-else-if="startButtonVisible" class="next-hand-controls">
         <button class="gold start-button" :disabled="busy || !connected" @click="startHand">{{ nextHandCountdown ? `${nextHandCountdown} 秒后自动开始下一局` : place ? '继续观赛' : table.handNumber ? '开始下一局' : tournament ? '开始锦标赛' : '开始第一局' }}</button>
         <button v-if="nextHandCountdown" class="cancel-countdown" type="button" @click="cancelAutoStart">取消倒计时</button>
+        <button v-else-if="publicAutoCancelled && !table.autoStartCancelled && !busy" class="cancel-countdown" type="button" @click="cancelAutoStart">重试取消倒计时</button>
         <label v-if="table.privateTable" class="auto-next-toggle"><input v-model="autoNext" type="checkbox" @change="toggleAutoNext" /><span>自动下一局</span></label>
       </div>
       <div v-if="canShowCards" class="reveal-controls">

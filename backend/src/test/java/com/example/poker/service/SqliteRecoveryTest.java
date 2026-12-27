@@ -29,6 +29,33 @@ class SqliteRecoveryTest {
     }
 
     @Test
+    void cancellationSurvivesRecoveryAndOnlyTheOwnerCanManuallyStartTheSameHand() {
+        var service = tables(open());
+        var host = service.create("Friends", "Alice", 2, false, 0);
+        var id = host.table().id();
+        var owner = host.playerId();
+        var token = host.reconnectToken();
+        var guest = service.join(id, "Bob");
+        service.cancelAutoStart(id, owner, token, 0);
+        assertThat(service.start(id, owner, token).handNumber()).isZero();
+        service.start(id, owner, token, 0L, true);
+        service.act(id, owner, token, ActionType.FOLD, null);
+        service.cancelAutoStart(id, owner, token, 1);
+
+        var restored = tables(open());
+        assertThat(restored.get(id, guest.playerId(), guest.reconnectToken()).autoStartCancelled()).isTrue();
+        assertThat(restored.start(id, owner, token, 1L, false).handNumber()).isEqualTo(1);
+        assertThat(restored.start(id, owner, token).handNumber()).isEqualTo(1);
+        assertThatThrownBy(() -> restored.start(id, guest.playerId(), guest.reconnectToken(), 1L, true))
+                .isInstanceOf(IllegalStateException.class);
+        var next = restored.start(id, owner, token, 1L, true);
+        assertThat(next.handNumber()).isEqualTo(2);
+        assertThat(next.autoStartCancelled()).isFalse();
+        assertThatThrownBy(() -> restored.cancelAutoStart(id, owner, token, 1))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void closesOnlyOptedInFriendTablesAtTwelveHoursAcrossRestart() {
         var service = tables(open());
         service.create("Timed", "Alice", 2, false, 0);
@@ -167,7 +194,7 @@ class SqliteRecoveryTest {
     }
 
     @Test
-    void restoresUnpaidSquidPenaltyAndSettlesOnDeparture() {
+    void restoresPaidPenaltyAndRefilledStackWithoutChargingTwice() {
         var accounts = open();
         var alice = accounts.create("Alice");
         var bob = accounts.create("Bob");
@@ -184,7 +211,12 @@ class SqliteRecoveryTest {
         game.act(id, b.playerId(), b.reconnectToken(), ActionType.FOLD, null);
         var after = tables(open());
         var bill = after.get(id, b.playerId(), b.reconnectToken()).squid().settlements().get(0);
-        assertThat(bill.outstanding()).isEqualTo(30);
+        assertThat(bill.outstanding()).isZero();
+        assertThat(bill.paid()).isEqualTo(1000);
+        var restored = after.get(id, b.playerId(), b.reconnectToken());
+        var payer = restored.players().stream().filter(p -> p.id().equals(b.playerId())).findFirst().orElseThrow();
+        assertThat(payer.chips()).isEqualTo(restored.minBuyIn());
+        assertThat(payer.buyIn()).isEqualTo(2030);
         after.leave(id, b.playerId(), b.reconnectToken());
         var result = open();
         assertThat(result.profile(alice.accountId(), alice.accountToken()).chips()).isEqualTo(11030);

@@ -71,8 +71,15 @@ public class TableController {
     }
 
     @PostMapping("/{tableId}/start")
-    public TableViews.TableView start(@PathVariable UUID tableId, @Valid @RequestBody Requests.PlayerCommand request) {
-        return service.start(tableId, request.playerId(), request.reconnectToken());
+    public TableViews.TableView start(@PathVariable UUID tableId, @Valid @RequestBody Requests.StartCommand request) {
+        return service.start(tableId, request.playerId(), request.reconnectToken(), request.handNumber(),
+                Boolean.TRUE.equals(request.manual()));
+    }
+
+    @PostMapping("/{tableId}/cancel-auto-start")
+    public TableViews.TableView cancelAutoStart(@PathVariable UUID tableId,
+                                                @Valid @RequestBody Requests.CancelStartCommand request) {
+        return service.cancelAutoStart(tableId, request.playerId(), request.reconnectToken(), request.handNumber());
     }
 
     @PostMapping("/{tableId}/leave")
@@ -104,6 +111,13 @@ public class TableController {
     public TableViews.TableView rebuy(@PathVariable UUID tableId,
                                      @Valid @RequestBody Requests.ChipCommand request) {
         return service.rebuy(tableId, request.playerId(), request.reconnectToken(), request.amount());
+    }
+
+    @PostMapping("/{tableId}/chips/plan")
+    public TableViews.TableView planChips(@PathVariable UUID tableId,
+                                         @Valid @RequestBody Requests.ChipPlanCommand request) {
+        return service.planChips(tableId, request.playerId(), request.reconnectToken(), request.handNumber(),
+                request.action(), request.target());
     }
 
     @PostMapping("/{tableId}/chips/top-up")
