@@ -106,7 +106,7 @@ it('allows a shared mapped name and preserves other unsaved edits', async () => 
   api.adminAccounts.mockResolvedValue(accounts)
   api.updateAdminAccount.mockImplementation(async (_, id, patch) => ({ account: { id, ...patch } }))
   await openAdminPanel()
-  const inputs = root.querySelectorAll('input[list="mapped-names"]')
+  const inputs = root.querySelectorAll('input[aria-label$="的映射名"]')
   for (const input of inputs) {
     input.value = ' 小明 '
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -117,5 +117,22 @@ it('allows a shared mapped name and preserves other unsaved edits', async () => 
   }
   expect(api.updateAdminAccount.mock.calls.map(([, id, patch]) => [id, patch.mappedName]))
     .toEqual([['a', '小明'], ['b', '小明']])
-  expect(root.querySelectorAll('#mapped-names option')).toHaveLength(1)
+})
+
+it('lets admins replace and clear a saved name without a history dropdown', async () => {
+  api.adminAccounts.mockResolvedValue([{ id: 'a', nickname: 'Ann', mappedName: '小明' }])
+  api.updateAdminAccount.mockImplementation(async (_, id, patch) => ({ account: { id, ...patch } }))
+  await openAdminPanel()
+  const input = root.querySelector('input[aria-label="Ann 的映射名"]')
+  expect(input.value).toBe('小明')
+  for (const name of ['小红', '', '阿杰']) {
+    expect(input.hasAttribute('list')).toBe(false)
+    expect(input.getAttribute('autocomplete')).toBe('off')
+    input.value = name
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    root.querySelector('.admin-account-edit button').click()
+    await settle()
+    expect(api.updateAdminAccount.mock.lastCall[2].mappedName).toBe(name)
+    expect(input.value).toBe(name)
+  }
 })
