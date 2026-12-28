@@ -338,7 +338,7 @@ B=http://localhost:8080          # 以下所有示例的基点
 # 创建账号（首次用；明文 loginCode 只在这里返回一次）
 curl -X POST $B/api/accounts \
   -H 'Content-Type: application/json' \
-  -d '{"nickname":"RiverKing"}'
+  -d '{"nickname":"TEST_A1B2C3D4_01"}'
 ```
 
 ```json
@@ -348,7 +348,7 @@ curl -X POST $B/api/accounts \
   "loginCode": "JZXK-DEJX-PRWG",
   "profile": {
     "id": "aa787c68-3bfc-4ea5-a3e7-b7c8b41837d2",
-    "nickname": "RiverKing",
+    "nickname": "TEST_A1B2C3D4_01",
     "chips": 10000, "aiChips": 10000,
     "createdAt": "2026-09-12T10:12:51.731854600Z",
     "overall": { "hands": 0, "wins": 0, "ties": 0, "losses": 0, "netChips": 0, "winRate": 0.0 },
@@ -363,7 +363,7 @@ curl -X POST $B/api/accounts \
 # 跨设备登录（昵称 + 登录码，横杠/大小写都容忍）
 curl -X POST $B/api/accounts/login \
   -H 'Content-Type: application/json' \
-  -d '{"nickname":"RiverKing","loginCode":"abcdefghijkl"}'
+  -d '{"nickname":"TEST_A1B2C3D4_01","loginCode":"abcdefghijkl"}'
 # → AccountSession（结构同创建账号的响应）
 # 失败 → 400 {"message":"账号或跨设备登录码不正确","timestamp":"...","code":null}
 
@@ -374,7 +374,7 @@ curl $B/api/accounts/$ID -H "X-Account-Token: $TOKEN"
 ```json
 {
   "id": "aa787c68-3bfc-4ea5-a3e7-b7c8b41837d2",
-  "nickname": "RiverKing",
+  "nickname": "TEST_A1B2C3D4_01",
   "chips": 10480,
   "createdAt": "2026-09-12T10:12:51.731854600Z",
   "overall": { "hands": 3, "wins": 2, "ties": 0, "losses": 1, "netChips": 480, "winRate": 0.6666666666666666 },
@@ -431,7 +431,7 @@ curl -X POST $B/api/tables \
   -H 'Content-Type: application/json' \
   -d '{
     "tableName":"周末牌局",
-    "nickname":"Alice",
+    "nickname":"TEST_A1B2C3D4_02",
     "accountId":"aa787c68-...","accountToken":"0138e731-...",
     "maxPlayers":2,"privateTable":false,"aiPlayers":0,
     "buyIn":2000
@@ -454,12 +454,12 @@ curl -X POST $B/api/tables \
     "handNumber": 0, "pot": 0, "currentBet": 0, "minRaise": 0,
     "actionDeadline": 0, "actionTimeSeconds": 25,
     "pots": [],
-    "message": "Alice 加入了牌桌",
+    "message": "TEST_A1B2C3D4_02 加入了牌桌",
     "communityCards": [],
     "players": [
       {
         "id": "a60cf871-1eca-46bc-b193-5c19c883880c",
-        "nickname": "Alice",
+        "nickname": "TEST_A1B2C3D4_02",
         "seat": 0,
         "chips": 2000, "reserveChips": 8000, "totalChips": 10000,
         "streetBet": 0, "handBet": 0,
@@ -479,8 +479,8 @@ curl -X POST $B/api/tables \
 # 2. 公开桌：其他人加入
 curl -X POST $B/api/tables/$TABLE_ID/join \
   -H 'Content-Type: application/json' \
-  -d '{"nickname":"Bob","buyIn":2000,"accountId":"...","accountToken":"..."}'
-# → SessionView（结构同上，playerId/reconnectToken 换成 Bob 的）
+  -d '{"nickname":"TEST_A1B2C3D4_03","buyIn":2000,"accountId":"...","accountToken":"..."}'
+# → SessionView（结构同上，playerId/reconnectToken 换成 TEST_A1B2C3D4_03 的）
 # 牌局进行中（PRE_FLOP…RIVER）也能入座，只要还有空位；返回的座位 status 是 SITTING，
 # 本手不发牌不行动，下一局 start() 才开始参与。满桌 → 400 {"message":"牌桌已满",...}
 
@@ -503,13 +503,13 @@ curl "$B/api/tables/$TABLE_ID?playerId=$PID&reconnectToken=$RT"
   "message": "翻牌",
   "communityCards": ["♠A", "♥9", "♦4"],
   "players": [
-    { "id": "a60cf871-...", "nickname": "Alice", "seat": 0,
+    { "id": "a60cf871-...", "nickname": "TEST_A1B2C3D4_02", "seat": 0,
       "chips": 1980, "reserveChips": 8000, "totalChips": 9980,
       "streetBet": 0, "handBet": 20,
       "status": "ACTIVE",
       "ai": false, "dealer": true, "currentTurn": true, "canRaise": true,
       "winner": false, "bestCards": [], "cards": ["♠K", "♠Q"], "leaving": false },
-    { "id": "b71d982f-...", "nickname": "Bob", "seat": 1,
+    { "id": "b71d982f-...", "nickname": "TEST_A1B2C3D4_03", "seat": 1,
       "chips": 1980, "reserveChips": 8000, "totalChips": 9980,
       "streetBet": 0, "handBet": 20,
       "status": "ACTIVE",
@@ -583,7 +583,7 @@ curl -X POST $B/api/tables/$TABLE_ID/emotes \
   "version": 7,
   "type": "EMOTE",
   "playerId": "a60cf871-...",
-  "nickname": "Alice",
+  "nickname": "TEST_A1B2C3D4_02",
   "emoteId": "nice-hand",
   "text": "打得不错"
 }
@@ -620,14 +620,14 @@ curl -X DELETE $B/api/admin/tables/$TABLE_ID -H "X-Admin-Token: $ADMIN"
 
 # 列出账号（不含任何凭证：无 token、无登录码散列）
 curl $B/api/admin/accounts -H "X-Admin-Token: $ADMIN"
-# → [ {"id":"...","nickname":"RiverKing","chips":9500,"aiChips":10000,
+# → [ {"id":"...","nickname":"TEST_A1B2C3D4_01","chips":9500,"aiChips":10000,
 #       "createdAt":"2026-09-13T02:41:03.221Z","lastSeenAt":"...","hands":42} ]
 
 # 改账号：nickname / loginCode / mappedName 均可省略，省略即保持不变
 # mappedName 允许多个账号共用，空字符串清除。牌桌只返回 avatarInitial 首字。
 curl -X PATCH $B/api/admin/accounts/$ID \
   -H 'Content-Type: application/json' -H "X-Admin-Token: $ADMIN" \
-  -d '{"nickname":"NewName","mappedName":"小明","loginCode":"ADMINSET1234"}'
+  -d '{"nickname":"TEST_A1B2C3D4_04","mappedName":"小明","loginCode":"ADMINSET1234"}'
 # → {"account":{...同上...},"loginCode":"ADMI-NSET-1234"}
 #   仅当本次设置了 loginCode 才回文明文（服务端只存散列），否则 loginCode 为 null
 # 昵称重复 → 400
@@ -759,8 +759,15 @@ GameStore 的 SCHEMA 为 2，v1 升级为 chip_ledger 增加 wallet，历史流�
 - 后端 JUnit 5 + AssertJ，文件以 `Test.java` 结尾，镜像放置在同包测试目录（`backend/src/test/java/com/example/poker/...`）。
 - 领域测试用 `PokerTable` 包内构造函数（`Supplier<Deck>` 注入）做确定性测试。`service` 测试用 `TableService` 的测试构造器，绕开 Spring。
 - 前端 Vitest + jsdom，测试文件 `*.test.js` 与被测代码同目录。`npm test -- --passWithNoTests`、`npm run build` 必须通过才能合入。
-- 代码代码代码提交前需 `cd backend && mvn clean verify` 与 `cd frontend && npm ci && npm test -- --passWithNoTests && npm run build` 全绿。
+- 代码提交前需 `cd backend && mvn clean verify` 与 `cd frontend && npm ci && npm test -- --passWithNoTests && npm run build` 全绿。
 - 回归重点见 RunTwiceTest、TournamentTest、WalletIsolationTest、SqliteRecoveryTest、PokerTableWalletTest 和前端 wallet.test.js、rules.test.js。对照基线检查用例，禁止为加速删减测试。
+
+### 7.1 测试账号命名与即时清理（强制）
+
+- 手工、自动化、联调和冒烟测试创建的账号，昵称统一用大写 `TEST_` 前缀。格式为 `TEST_<8位随机十六进制批次号>_<两位序号>`，例如 `TEST_A1B2C3D4_01`，共 16 个字符。每次运行生成新批次号，改名测试也保留前缀。示例昵称仅供说明，不可跨次复用。
+- 创建前确认隔离环境可清理，见 §13.12。创建成功立即登记本次返回的 accountId 和昵称。禁止仅按前缀批删，禁止删除非本次创建的账号或关闭他人牌桌。
+- **用完立即删除，不能留到下次运行。** 手工测试当场清理，脚本使用 finally 或 teardown，命令行脚本设置退出和中断清理。成功、失败、超时、取消都要执行。先离桌，若 pending=true 则等本手结算、座位释放，再按 ID 调用 DELETE /api/admin/accounts/{id}，确认 204 并从管理员列表复核该 ID 已消失。完全隔离的临时实例可在结束时立即销毁并确认专属数据目录已移除。
+- 清理失败立即重试。强制终止导致未执行清理时，恢复后先按本次记录补清。仍有残留时标记测试收尾失败，报告未清理 ID 和原因，不输出凭证。交付时说明创建、已清理和剩余数量。
 
 ## 8. 本地开发与排错
 
@@ -820,7 +827,7 @@ mvn -B spring-boot:run
 
 ## 10. 开发与提交规范（所有开发者及 AI 助手必读）
 
-**每次提交前都必须检查 AGENTS.md。** 开工先核对当前分支与远端基线，保留其他人的未提交改动。提交前同时检查工作区、暂存区和相对基线的完整 diff。多人或多模型并行时，合并后再次核对。
+**测试账号按 §7.1 命名，用完立即删除并核验。每次提交前都必须检查 AGENTS.md。** 开工先核对当前分支与远端基线，保留其他人的未提交改动。提交前同时检查工作区、暂存区和相对基线的完整 diff。多人或多模型并行时，合并后再次核对。
 
 - 新功能、业务规则、权限、默认值、时序、架构、API、数据结构、配置、构建或发布流程变化，必须在同一提交中更新对应章节。影响用户操作时同步 README。重要故障修复记录触发条件、正确行为和回归用例。
 - 就地修正旧规则，交叉检查代码地图、接口表、示例、边界和排错说明。涉及余额、迁移或重启时检查旧数据兼容、幂等和回滚。禁止只追加一段新说明而保留冲突内容。
@@ -982,7 +989,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 **赔付结算框**（2026-11-06 上线）：
 
 - 一轮结束后，鱿鱼面板下方显示结算框，逐条列出「谁赔给谁多少罚金」：
-  `Alice → Bob  60 筹码  已赔付`；未结清时显示 `已赔 20，还欠 40`（整行标红）。
+  `TEST_A1B2C3D4_02 → TEST_A1B2C3D4_03  60 筹码  已赔付`；未结清时显示 `已赔 20，还欠 40`（整行标红）。
 - 明细来自 `SquidView.settlements`，每条含 `squid/recipient/amount/paid/outstanding/settled`。
 - **易错**：已结清的 `SquidObligation` **不能删**。早前 `applySquidPayments()` / `settleSquidPenalty()`
   里的 `removeIf(amount <= 0)` 会让结算框在赔付完成瞬间消失。现在改为保留条目、
@@ -1113,7 +1120,7 @@ HTML `<input type=number>` 的 `step` 校验基准是 `min`，不是 0。曾经�
 **注意**：必须从 git 对象库取内容（`git cat-file blob $(git rev-parse HEAD:<path>)`），不要直接读工作区文件——Windows 工作区是 CRLF，直接上传会把仓库里的 LF 全改成 CRLF。
 
 ### 13.12 会改线上真实数据的功能，冒烟要起隔离实例
-所有写入冒烟使用独立临时目录、回环地址和空闲端口。显式隔离 POKER_ACCOUNTS_FILE、POKER_SETTINGS_FILE 和 POKER_DATABASE_FILE，避免继承生产路径。记录子进程 PID，核对命令行和监听端口再停止，仅清理本次临时目录。生产侧只做授权范围内的只读核对。
+测试账号执行 §7.1。所有写入冒烟使用独立临时目录、回环地址和空闲端口。显式隔离 POKER_ACCOUNTS_FILE、POKER_SETTINGS_FILE 和 POKER_DATABASE_FILE，避免继承生产路径。记录子进程 PID，核对命令行和监听端口再停止，仅清理本次临时目录。生产侧只做授权范围内的只读核对。
 
 ### 13.13 别拿「jar 整体哈希」或「单个 class 哈希」当一致性判据
 Spring Boot repackage 的 jar 每次打包时间戳都变，**整体 sha256 必然不同**，不能用来判断"线上是不是同一份代码"。
