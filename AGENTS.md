@@ -1,11 +1,11 @@
 # River Room 德州扑克 · AI Agent 开发手册
 
-> 本文档面向接手此项目的 AI Agent / 工程师，给出后续开发所需的全部工程上下文。
-> 阅读完本文件应能直接产出符合既有风格的改动。原有的 build/test/commit 规范保留在最末。
+> 所有开发者和 AI 助手开始前先读相关章节，提交前执行 §10 的文档同步检查。代码、测试和发布脚本发生变化时，同一改动中维护本手册。
+> 示例只展示部分字段。接口以 Controller、Requests 和各 Views 为准。历史环境记录不代表当前生产配置。
 
 ## 1. 项目一句话
 
-实时 2–6 人无限注德州扑克（NLH）Web 应用。Spring Boot 3 后端 + Vue 3 前端，STOMP WebSocket 推送状态版本，Docker Compose 一键部署到 `http://<host>:8088`。默认使用内存牌桌和 JSON 账号；可选 SQLite 恢复模式见 §6。
+实时 2–9 人无限注德州扑克（NLH）Web 应用。Spring Boot 3 后端 + Vue 3 前端，STOMP WebSocket 推送状态版本，Docker Compose 一键部署到 `http://<host>:8088`。默认使用内存牌桌和 JSON 账号；可选 SQLite 恢复模式见 §6。
 
 ## 2. 代码地图
 
@@ -32,31 +32,35 @@ backend/                                 Spring Boot 3.5.3，JDK 17，Maven
       ActionType.java                    FOLD/CHECK/CALL/RAISE/ALL_IN
       PlayerStatus.java                  SITTING/ACTIVE/ALL_IN/FOLDED/OUT
       PlayerState.java                   玩家身份 + 可变筹码/状态；pay() 自动转 ALL_IN、requestLeave()
-      PokerTable.java                    681 行状态机（★ 核心）；access() 是唯一事务入口
+      PokerTable.java                    状态机（★ 核心）；access() 是唯一事务入口
       TableAccessException.java          带 code 的牌桌访问错误（TABLE_CLOSED/SEAT_LEFT/INVALID_SESSION）
       SettlementCalculator.java          本局试算：整场净额 → 零和小组 → 最少转账笔数（见 §3.3.1）
+      Tournament.java / TournamentField.java  升盲、名次、奖金及多桌模拟
+      AiProfile.java / TableForm.java     AI 配置及桌内统计
+      SquidObligation.java               罚金、实付、免除与欠款
     service/
       PokerSettings.java                 金额规则全局配置 + 文件持久化（Properties）
-      TableService.java                  460 行编排层（★ 核心）：withTable() 事务、finishUpdate() 收尾、超时调度
+      TableService.java                  编排层（★ 核心）：withTable() 事务、finishUpdate() 收尾、超时调度
       PokerAiStrategy.java               AI 出牌策略（蒙特卡洛 + 加注/弃牌阈值）
       PokerAdvisor.java                  给真人玩家的策略建议（蒙特卡洛 + 底池赔率）
       AccountService.java                无密码账号 + 跨设备登录码（SHA-256 存盘）
+      GameStore.java                     SQLite 迁移、快照、流水及事件恢复
     dto/
       Requests.java                      入参 record + Bean Validation 约束
       TableViews.java                    出参 record（TableSummary/TableView/PlayerView/LeaveView/...）
       AccountViews.java                  账号出参
   src/main/resources/application.yml     Spring 配置（端口、CORS 列表、文件路径；管理员口令见 §13.8.1）
-  src/test/java/...                      19 个测试类（领域 + 服务）
+  src/test/java/...                      （领域 + 服务）
   Dockerfile                             多阶段构建，最终 alpine JRE + non-root
 
 frontend/                                Vue 3.5 + Vite 7
   src/
     main.js                              createApp + 挂载 #app
-    App.vue                              921 行：大厅 + 账号 + 管理后台三合一
+    App.vue                              ：大厅 + 账号 + 管理后台三合一
     components/
-      PokerRoom.vue                      626 行：牌桌、行动条、计时圆环、筹码飞行、AI/语音
+      PokerRoom.vue                      ：牌桌、行动条、计时圆环、筹码飞行、AI/语音
       PlayingCard.vue                    扑克牌单元（隐藏态/红黑/动作/高亮）
-    services/                            纯逻辑，无 Vue 依赖（★ 必须保证可单测）
+    services/                            纯逻辑，以纯逻辑为主（★ 必须保证可单测）
       api.js                             fetch 封装：15s 超时、错误带 status + code
       socket.js                          @stomp/stompjs 封装 watchTable(id, onChange, onStatus, onEvent, onClosed)
       tableSync.js                       shouldApplyTable 版本守卫 / tableExitMessage / createTableRefresh 单飞刷新
@@ -65,12 +69,14 @@ frontend/                                Vue 3.5 + Vite 7
                                         canAutoStartNextHand（★ 所有牌桌判定都在这里，便于单测）
       chips.js                           topUpBounds/suggestedTopUp
       tableView.js                       seatsFromViewer（以自己座位为 12 点钟方向）
+      wallet.js / aiProfile.js           钱包选择、奖金预览、AI 配置
+      clock.js / river.js / payout.js    校时、河牌展示及派奖
       roomLayout.js                      牌桌自适应尺寸计算
       tableEffects.js                    boardMotion/turnClock/collectBetFlights/winningCardState
       cards.js                           displayRank（T → 10）
       audio.js                           VOICE_EMOTES + WebAudio 背景音乐
       account.js / session.js            localStorage 读写
-    *.test.js                            Vitest 单测（19 个文件）：services 同名 + 组件级
+    *.test.js                            Vitest 单测：services 同名 + 组件级
                                         （PokerRoom.test.js / .settlement.test.js / .reveal.test.js 等，
                                         组件测试用 createApp + h() 直接挂载真实组件，无 @vue/test-utils）
   vite.config.js                         代理 /api /actuator /ws 到后端（★ 端口必须与 SERVER_PORT 一致）
@@ -112,7 +118,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - **金币三层**（2026-11-29 起）：账号金币（钱包）⊃ 本场比赛筹码 ⊃ 桌上筹码。`PlayerState` 对应四组数：
   `chips`（桌上）/ `reserveChips`（比赛备用）/ `walletChips`（钱包里没带上桌的，只有本人可见，AI 恒 0）/
   `totalBuyIn`（累计带入）。`totalChips() = chips + reserveChips` 是**本场比赛筹码**；
-  `goldChips() = walletChips + totalChips()` 是**账号总金币**，入座期间账号余额写的就是它。
+  `goldChips() = walletChips + totalChips()` 是**当前模式总金币**，入座期间账号余额写的就是它。
 - **入座**：`join(..., buyIn, bankroll)` 的 `buyIn` 是「本场比赛带入」，不是上桌金额。校验
   `buyIn ≥ minBuyIn`（「比赛带入不能低于最低带入」）且 `bankroll ≥ buyIn`（「账号可用筹码不足」）；
   上桌 = `min(defaultBuyIn, buyIn)`，差额留比赛备用，再往外的留钱包。`buyIn == null` 取
@@ -137,7 +143,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
   - 筹码面板里**平时不显示钱包金额**；「追加带入」菜单只在 `needsRebuy` 为真且钱包有钱时才渲染。
     `suggestedRebuy()` 同样先过 `needsRebuy`，不缺钱就返回 0。
 - 管理后台只读展示账号筹码，保存昵称或登录码时保留当前余额。
-- 边池：按 `handBet` 分层取 unique level，逐层 `pot = (level - previous) × contributors`，每个 level 取贡献者中最大牌型者均分（余数按 `seat` 偏移分配）。
+- 边池按 handBet 分层，每层由达到该层且未弃牌的玩家争夺。锦标赛大盲前注计入主池。双牌面拆分见 §3.8。
 
 ### 3.3.1 本局试算（整场清算）
 - **基准**：`PlayerState.totalBuyIn`（累计带入 = 入座带入 + 之后每次追加带入），
@@ -159,19 +165,13 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - **主动亮牌**：朋友桌每手结束后，仍持有两张未公开底牌的人均可自愿亮牌，包括弃牌者。私人桌仅限无人争抢的赢家。
   `showCards(playerId, token)` 校验 token，无权亮牌时抛 `IllegalStateException`。亮牌后写进
   `revealedPlayerIds`，所有人立即可见，`canShowCards` 随之变 false。`start()` 时清空。
-- **5 秒保留窗口**：`finishHand()` 统一记 `showdownHoldUntil = now + 5s`（真摊牌和无人争抢都走这里）
-  并下发 `showdownHoldUntil`。这段时间内前端不渲染「开始下一局」按钮；公开桌创建人从本手结束
-  就看到 10 秒自动开始倒计时，其他场景保留原提示。判断一律走
-  `rules.showdownHoldRemaining(table, now)`，别在组件里直接比时间戳。
+- 结果窗口由服务端 showdownHoldUntil 决定。普通结果保留 5 秒，跑两次保留 10 秒，锦标赛快进时保留 600 毫秒。客户端用 serverTime 校时，具体开局条件见 §5.2。
+
 - 无人争抢时 `showdownBestCards` 为空 → 不做赢牌高亮（公共牌都未必发全，不要事后补算 bestFive）。
-- **摊牌文案带牌型点数**（2026-12-15）：`domain/HandDescription.describe(HandValue, bestFive)` 生成
-  「三条 Q」「两对 A 和 9」「A 高顺子」「黑桃同花」这类描述，牌桌消息形如
-  「Alice 以三条 Q 赢得主池 120」。`HandCategory.label()` 只有类别名（「三条」），
-  单独用说不清是哪三条 —— 改文案时用 `HandDescription`，别退回 `category().label()`。
-  点数从 `HandValue.kickers()` 取（同花/同花顺的花色从最佳五张里取）。
+- 摊牌消息由 PokerTable.showdown 按池和轮次拼接，使用 best.category().label()。双牌面回放读 lastHand.boards 与 awards，不能用第一组公共牌推算两次赢家。
 
 ### 3.4 认证三件套
-- **牌桌内**：`playerId + reconnectToken`（REST + STOMP 都用，挂在 URL 参数或 body）。
+- **牌桌内**：REST 用 playerId + reconnectToken，查询传参数，命令传请求体。STOMP 按桌订阅，不把座位凭证放进广播。
 - **账号**：`accountId + accountToken`（请求头 `X-Account-Token`），用于跨牌桌的现金/战绩；落盘时用 `token()` 校验，`loginCode` 用 SHA-256 散列存盘，明文只在生成/重置时返回一次。
 - **管理员**：`X-Admin-Token` 请求头；后端用 `MessageDigest.isEqual` 防时序攻击；口令来自 `poker.admin-token`（由 `POKER_ADMIN_TOKEN` 环境变量提供，未配置时管理端返回 401）。
 
@@ -225,9 +225,9 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 
 关键点：
 
-- **AI 行动节奏**：`expireTurns` 每轮检查每桌最多推进一个 AI。私人桌 AI 轮到行动至少 750 ms 后才开始决策，调度间隔为 500 ms。
+- **AI 行动节奏**：expireTurns 固定延迟 500 ms。普通 AI 至少等待 750 ms，锦标赛通常等待 300 ms。快进跳过等待，每桌连续决策约 200 ms 后停止追加动作。
 - **每次行动单独广播版本**：在牌桌锁内复制决策上下文，锁外调用 `aiStrategy.decide`。重新进入锁后核对牌桌实例、版本和行动人，丢弃过期结果。前端从个人视图的 `lastAiAction` 读取动作和金额。
-- **`seatUpdates` 和 `saveSeats` 在指令收尾时执行**：只有 SHOWDOWN / WAITING 才把余额写回账号（手牌进行中 `totalChips` 不含底池投入，写盘会在重启时丢掉底池里的钱）；只有 SHOWDOWN 才为参加了本手的玩家记录战绩。预约离桌的玩家先结算，之后释放座位，最后广播；战绩按牌桌和手数去重。
+- **`seatUpdates` 和 `saveSeats` 在指令收尾时执行**：只有 SHOWDOWN / WAITING 才把余额写回账号（手牌进行中 `totalChips` 不含底池投入，写盘会在重启时丢掉底池里的钱）；只有 SHOWDOWN 才为参加了本手的玩家记录战绩。预约离桌的玩家先结算，之后释放座位，最后广播；战绩按牌桌和手数去重。 锦标赛走独立报名和奖金事件，不写普通逐手战绩。
 
 ### 3.7 错误响应统一格式
 
@@ -257,7 +257,30 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 
 `AdminController.authorize()` 单独抛 `ResponseStatusException(401)`，**不带 body**。
 
-## 4. 完整 REST 接口清单
+### 3.8 朋友局的自动关桌与跑两次
+
+- 建桌时 autoClose 和 runTwice 在前端默认勾选，HTTP 省略字段也默认开启。私人桌禁用两项。自动关桌从 createdAt 算起满 12 小时，等 WAITING 或 SHOWDOWN 时统一申请离桌，走正常结算和清理流程。不能直接删除进行中的牌桌。
+- PokerTable.advanceStreet 在河牌前、可继续行动者不足两人且仍有至少两人争池时检查投票。有效底池为 pot 减去本手最高投入与次高投入之差，必须严格大于 60 × bigBlind。恰好 60 BB、河牌已发完或仅剩一人均不投票。
+- 只有争池者能看到 runVote（deadline、pot、agreed、required、canVote）。5 秒内全员同意才跑两次，任一拒绝或超时跑一次。请求绑定 handNumber，重复投票不重复计数。重连按服务端截止时间恢复。
+- 两次共用已发公共牌，从同一副牌连续补齐。主池、边池分别对半分，奇数多出的 1 枚给第一次。lastHand.awards[].run 为 0（普通）、1 或 2。两轮只记一手，按罚金和补码前的净额判胜平负。鱿鱼标记按两轮主池获胜份额合计，唯一领先才发，平分按比例计，忽略奇数筹码影响。
+
+### 3.9 双钱包与 AI 锦标赛
+
+- AccountViews.Profile 和 AdminAccount 的 chips 是朋友局余额，aiChips 是私人 AI 普通桌及锦标赛共用余额。前端用 walletBalance 选余额。普通桌的 goldChips 只对应当前模式。一个账号跨模式也只能保留一个座位，先占座再读取余额，释放后重新读取。
+- 旧账号保留原 chips。缺 aiChips 时，恢复中有活跃 AI 座位的账号沿用原余额，其余取当时设置的 totalChips。缺 tournamentEvents 按空列表处理。旧无收费信息的比赛不追扣、不补奖。
+- 建桌传 privateTable=true 和 tournament，禁用鱿鱼、策略建议及普通补码。AI 自动填满剩余座位。淘汰赛只在手与手之间升盲，大盲另付最高 1 BB 前注。暂停用 pause，恢复时保留剩余时间。
+
+| tournament | 人数 | 初始筹码 | 初始盲注 | 每级手数 |
+|---|---|---|---|---|
+| MAIN | 单桌 2–9 | 60,000 | 100/200 | 8 |
+| TURBO | 单桌 2–9 | 3,000 | 15/30 | 4 |
+| MAIN_900 | 900 人，maxPlayers 必须为 9 | 60,000 | 100/200 | 8 |
+
+- MAIN_900 通过 TournamentField 模拟其他桌。tournament.field 提供排名、剩余桌数、均码、决赛桌及领先者。还有其他桌选手时真人弃牌可进入 fastForward，下一手重置。普通桌与锦标赛的筹码不可互换。
+- 账号参赛需提交 accountId、accountToken 和 tournamentEntryFee，费用等于当前 defaultBuyIn。价格变化需重新确认，AI 余额不足拒绝。游客无账号扣奖。Tournament.View 的 entryFee 单独扣除，reward 为毛奖金，null 表示尚未定奖，0 表示无奖金。按桌 ID 加 `:ENTRY`、`:PRIZE` 去重，重试和恢复不能重复记账。
+- Tournament.prizes 与 frontend/src/services/wallet.js 的 prizeBands 必须同步。单挑冠军全拿，3–5 人前二按 65% 和余款，6–9 人前三按 50%、30% 和余款。900 人第 1、2、3、4–9、10–45、46–135 名依次发报名费的 50、30、20、10、4、1.5 倍，整数向下取整。
+
+## 4. REST 接口清单与示例
 
 > 路径前缀 `/api`。错误统一格式：`{ message, timestamp, code? }`，HTTP 400。
 > 所有"需要 playerId"的接口在 URL 或 body 中带 `playerId + reconnectToken`。
@@ -277,20 +300,24 @@ B=http://localhost:8080          # 以下所有示例的基点
 | GET | `/api/tables` | 公开 | 公开牌桌列表（不含私人桌） |
 | POST | `/api/tables` | 可选账号 | 创建牌桌（创建者自动入座） |
 | POST | `/api/tables/{id}/join` | 可选账号 | 加入公开牌桌（牌局进行中有空位也可，下一局参与） |
-| GET | `/api/tables/{id}` | `playerId+token` | 本玩家可见全量状态 |
-| GET | `/api/tables/{id}/advice` | `playerId+token` | 策略建议（仅私人 AI 桌） |
-| POST | `/api/tables/{id}/reconnect` | `playerId+token` | 重连，沿用原座位的 `reconnectToken` |
-| POST | `/api/tables/{id}/start` | `playerId+token` | 开始下一局（≥2 人有筹码） |
-| POST | `/api/tables/{id}/actions` | `playerId+token` | 提交下注动作 |
-| POST | `/api/tables/{id}/leave` | `playerId+token` | 结算离桌；局中预约本手结束后释放座位 |
-| POST | `/api/tables/{id}/seat` | `playerId+token` | 换座到空座位（只能两局之间） |
-| POST | `/api/tables/{id}/chips/top-up` | `playerId+token+amount` | 桌上补码（比赛备用 → 桌上），只能两局之间 |
-| POST | `/api/tables/{id}/chips/rebuy` | `playerId+token+amount` | 追加带入（钱包 → 比赛备用），累计带入同步加，只能两局之间 |
-| POST | `/api/tables/{id}/chips/cash-out` | `playerId+token` | 回收超出最高带入的部分至备用 |
-| POST | `/api/tables/{id}/chips/plan` | `playerId+token` | 本手预约，传 handNumber 和 action（TOP_UP/ADJUST 另传 target、CASH_OUT 或 CANCEL） |
-| POST | `/api/tables/{id}/emotes` | `playerId+token` | 发送快捷语音、表情或定向道具 |
-| POST | `/api/tables/{id}/show-cards` | `playerId+token` | 获胜者主动亮出底牌（**仅本手赢家**，弃牌获胜时牌局会保留 5 秒） |
-| POST | `/api/tables/{id}/settlement` | `playerId+token` | 本局试算开关（**仅创建人**），打开后所有人可见 |
+| GET | `/api/tables/{id}` | `playerId+reconnectToken` | 本玩家可见全量状态 |
+| GET | `/api/tables/{id}/advice` | `playerId+reconnectToken` | 策略建议（仅普通私人 AI 桌） |
+| POST | `/api/tables/{id}/reconnect` | `playerId+reconnectToken` | 重连，沿用原座位的 `reconnectToken` |
+| POST | `/api/tables/{id}/start` | 座位凭证 | 朋友局限房主，传 handNumber、manual，见 §5.2 |
+| POST | `/api/tables/{id}/cancel-auto-start` | 座位凭证 + handNumber | 房主取消本手自动开局 |
+| POST | `/api/tables/{id}/run-vote` | 座位凭证 + handNumber + agree | 本手跑两次投票 |
+| POST | `/api/tables/{id}/pause` | 座位凭证 + paused | 暂停或恢复锦标赛 |
+| POST | `/api/tables/{id}/squid/settle` | 座位凭证 | 结清鱿鱼赔付 |
+| POST | `/api/tables/{id}/actions` | `playerId+reconnectToken` | 提交下注动作 |
+| POST | `/api/tables/{id}/leave` | `playerId+reconnectToken` | 结算离桌；局中预约本手结束后释放座位 |
+| POST | `/api/tables/{id}/seat` | `playerId+reconnectToken` | 换座到空座位（只能两局之间） |
+| POST | `/api/tables/{id}/chips/top-up` | `playerId+reconnectToken+amount` | 桌上补码（比赛备用 → 桌上），只能两局之间 |
+| POST | `/api/tables/{id}/chips/rebuy` | `playerId+reconnectToken+amount` | 追加带入（钱包 → 比赛备用），累计带入同步加，只能两局之间 |
+| POST | `/api/tables/{id}/chips/cash-out` | `playerId+reconnectToken` | 回收超出最高带入的部分至备用 |
+| POST | `/api/tables/{id}/chips/plan` | `playerId+reconnectToken` | 本手预约，传 handNumber 和 action（TOP_UP/ADJUST 另传 target、CASH_OUT 或 CANCEL） |
+| POST | `/api/tables/{id}/emotes` | `playerId+reconnectToken` | 发送快捷语音、表情或定向道具 |
+| POST | `/api/tables/{id}/show-cards` | 座位凭证 | 以 canShowCards 为准，朋友局包括仍持有未公开底牌的弃牌者 |
+| POST | `/api/tables/{id}/settlement` | `playerId+reconnectToken` | 本局试算开关（**仅创建人**），打开后所有人可见 |
 | POST | `/api/accounts` | 公开 | 创建账号（首登拿到明文登录码） |
 | POST | `/api/accounts/login` | 公开 | 用昵称 + 跨设备登录码换 session |
 | GET | `/api/accounts/{id}` | `X-Account-Token` | 个人主页（筹码 + 三段战绩） |
@@ -322,7 +349,7 @@ curl -X POST $B/api/accounts \
   "profile": {
     "id": "aa787c68-3bfc-4ea5-a3e7-b7c8b41837d2",
     "nickname": "RiverKing",
-    "chips": 10000,
+    "chips": 10000, "aiChips": 10000,
     "createdAt": "2026-09-12T10:12:51.731854600Z",
     "overall": { "hands": 0, "wins": 0, "ties": 0, "losses": 0, "netChips": 0, "winRate": 0.0 },
     "ai":      { "hands": 0, "wins": 0, "ties": 0, "losses": 0, "netChips": 0, "winRate": 0.0 },
@@ -446,7 +473,7 @@ curl -X POST $B/api/tables \
 }
 ```
 
-> **`chips` 是桌上筹码，`reserveChips` 是比赛备用，`totalChips` 是两者之和（本场比赛筹码）。** `buyIn` 是累计带入；`walletChips`/`goldChips`（钱包 / 账号总金币）只有本人拿到值，别人是 null；**且只在两局之间（WAITING / SHOWDOWN）下发，牌局进行中为 null**。
+> **`chips` 是桌上筹码，`reserveChips` 是比赛备用，`totalChips` 是两者之和（本场比赛筹码）。** `buyIn` 是累计带入；`walletChips`/`goldChips`（钱包 / 当前模式总金币）只有本人拿到值，别人是 null；**且只在两局之间（WAITING / SHOWDOWN）下发，牌局进行中为 null**。
 
 ```bash
 # 2. 公开桌：其他人加入
@@ -457,7 +484,7 @@ curl -X POST $B/api/tables/$TABLE_ID/join \
 # 牌局进行中（PRE_FLOP…RIVER）也能入座，只要还有空位；返回的座位 status 是 SITTING，
 # 本手不发牌不行动，下一局 start() 才开始参与。满桌 → 400 {"message":"牌桌已满",...}
 
-# 3. 拉全量（每次 STOMP 推送后必调）——下面是开局打到翻牌后的完整结构
+# 3. 拉全量（每次 STOMP 推送后必调）——下面是开局打到翻牌后的部分字段
 curl "$B/api/tables/$TABLE_ID?playerId=$PID&reconnectToken=$RT"
 ```
 
@@ -504,7 +531,7 @@ curl -X POST $B/api/tables/$TABLE_ID/reconnect \
   -d "{\"playerId\":\"$PID\",\"reconnectToken\":\"$RT\"}"
 # → SessionView（沿用原 reconnectToken）
 
-# 5. 开始下一局（仅当 phase∈{WAITING,SHOWDOWN} 且 ≥2 人有筹码）
+# 5. 开始下一局（需满足 §5.2 的房主、筹码和取消状态检查）
 curl -X POST $B/api/tables/$TABLE_ID/start \
   -H 'Content-Type: application/json' \
   -d "{\"playerId\":\"$PID\",\"reconnectToken\":\"$RT\"}"
@@ -533,7 +560,7 @@ curl -X POST $B/api/tables/$TABLE_ID/leave \
 ```
 
 ```bash
-# 8. 补码 / 回收（仅 SHOWDOWN 或 WAITING，且桌上筹码须落在 [minBuyIn, maxBuyIn]）
+# 8. 局间补码 / 回收。回收只允许一次回到 maxBuyIn。
 curl -X POST $B/api/tables/$TABLE_ID/chips/top-up \
   -H 'Content-Type: application/json' \
   -d "{\"playerId\":\"$PID\",\"reconnectToken\":\"$RT\",\"amount\":500}"
@@ -593,7 +620,7 @@ curl -X DELETE $B/api/admin/tables/$TABLE_ID -H "X-Admin-Token: $ADMIN"
 
 # 列出账号（不含任何凭证：无 token、无登录码散列）
 curl $B/api/admin/accounts -H "X-Admin-Token: $ADMIN"
-# → [ {"id":"...","nickname":"RiverKing","chips":9500,
+# → [ {"id":"...","nickname":"RiverKing","chips":9500,"aiChips":10000,
 #       "createdAt":"2026-09-13T02:41:03.221Z","lastSeenAt":"...","hands":42} ]
 
 # 改账号：nickname / loginCode / mappedName 均可省略，省略即保持不变
@@ -629,10 +656,10 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 | `players[].cards` | 底牌明文或 `"??"`（规则见 §5） |
 | `players[].streetBet` / `handBet` | 本轮已下注 / 本局已下注 |
 | `players[].status` | SITTING/ACTIVE/ALL_IN/FOLDED/OUT |
-| `players[].winner` / `bestCards` | SHOWDOWN 时赢家标记 + 5 张最优组合（无人争抢获胜时 `bestCards` 为空） |
+| `players[].winner` / `bestCards` | SHOWDOWN 时赢家标记 + 5 张最优组合（无人争抢或双牌面时 `bestCards` 为空） |
 | `showdownHoldUntil` | 每手结束后保留牌局的截止毫秒时间戳（真摊牌和无人争抢都有；无窗口时为 0） |
 | `canShowCards` | 当前 viewer 是否有权主动亮牌，决定要不要渲染亮牌按钮 |
-| `isOwner` | 当前 viewer 是不是牌桌创建人；公开桌的「开始下一局」只给 TA（见 §3.3.3） |
+| `isOwner` | 当前 viewer 是不是牌桌创建人；公开桌的「开始下一局」只给 TA（见 §5.2） |
 | `players[].leaving` | 已预约本手结束后离桌；不能自动开下一局 |
 | `players[].timedOut` | 本手曾超时，AI 桌暂停自动下一局，手动开局后重置 |
 | `version` | 全量状态版本，与 STOMP 版本一致；前端忽略旧版本和已离开牌桌的迟到响应 |
@@ -643,7 +670,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 
 ### 4.6 关键校验
 
-`Requests.CreateTable`：`tableName 1–30`、`nickname 1–16`、`maxPlayers 2–6`、`aiPlayers 0–5` 且 < `maxPlayers`、`buyIn 1..10_000_000`，**公开桌不允许 AI**。
+`Requests.CreateTable`：`tableName 1–30`、`nickname 1–16`、`maxPlayers 2–9`、`aiPlayers 0–8` 且 < `maxPlayers`、`buyIn 1..10_000_000`，**公开桌不允许 AI**。
 `Requests.UpdateSettings`：`totalChips 100..10M`、`smallBlind 1..100k` 且 `bigBlind > smallBlind`、`minBuyIn ≥ 20*bigBlind`、`min ≤ default ≤ max ≤ totalChips`（`PokerSettings.validate()`）。
 `AccountService.normalizeNickname`：1–16 字符；`normalizeLoginCode`：12 位去横杠/空格大写后等价。
 自定义登录码额外要求 `requireCustomLoginCode`：去横杠大写后匹配 `\d{4}`（4 位纯数字）或 `[A-Z0-9]{12}`，且不能与其他账号的散列冲突；12 位存储/返回形态统一为 `XXXX-XXXX-XXXX`，4 位原样返回。随机生成仍是 12 位。服务端口径：明文只在「创建 / 重置 / 管理员改码」的响应里出现一次，`accounts.json` 只存 SHA-256（无盐）。
@@ -665,12 +692,12 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 - **响应式策略面板**只在 `table.privateTable && !betweenHands` 显示；非私人桌调用 `/advice` 会 400。
 - **`currentTurn` 与服务端 `currentTurnSeat` 同步**：组件 watch `myTurn` 触发震动/声音；`handNumber` 变化时清空上局 `previousBets` 重新计筹码飞行。
 - **底牌可见性**：`TableViews.TableView.from()` 在 `viewerId == player.id`、该玩家已 `revealed()`、或「真摊牌比过牌且 `status != FOLDED`」时才返回明牌，否则返回 `"??"`。前端 UI 必须按 `seat.player.cards[i] === '??'` 渲染背面。
-### 3.3.3 谁掌握「开始下一局」
+### 5.2 谁掌握「开始下一局」
 
 | | 公开桌 | 私人桌 |
 |---|---|---|
 | 按钮给谁看 | **只有创建人** | 所有未离桌玩家 |
-| 自动开始 | 本手结束起 **10 秒**自动开：前 5 秒只倒计时，后 5 秒同时显示按钮 | 沿用「自动下一局」复选框（勾了 3 秒开） |
+| 自动开始 | 房主客户端在结果保留结束 5 秒后发起 | 勾选自动下一局后通常等 3 秒，快进等 1 秒 |
 
 - 创建人 = 第一个入座的人（`PokerTable.ownerPlayerId`），下发为 `TableView.isOwner`。
   `canSettle()`（本局试算权限）复用的就是同一个归属，别再另写一份判定。
@@ -678,17 +705,10 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
   管理员删号都走 `requestLeave` → 这里），交给 TA 座位顺时针的下一位真人（绕回最小座位），AI 不接手；
   桌上只剩 AI 时 `ownerPlayerId` 置 null（随后 `finishUpdate` 会关掉这张桌）。牌桌 `message` 会提示
   「X 离开了牌桌，Y 成为新的牌桌创建人」，新创建人的 `isOwner/canSettle` 随下一次状态拉取生效。
-- 公开桌的非创建人在状态栏看到「等待房主开始下一局」，没有按钮也不会有倒计时。
-- 公开桌的比牌摊牌与可主动亮牌场景共用同一时间线；`canShowCards` 只控制亮牌按钮，不影响下一局计时。
-- 倒计时可用「取消倒计时」中止（公开桌在后 5 秒按钮出现时才能取消）；10 秒自动开始**不弹补码确认**（同私人桌的自动逻辑）。
+- 公开桌其他玩家可看到倒计时，不能代房主开局。截止时间为 showdownHoldUntil + 5000 毫秒，普通手约 10 秒，双牌面约 15 秒。仅旧状态缺少截止时间时使用相对计时。亮牌、刷新和短暂 busy 都不能重置倒计时。
+- 结果保留期间隐藏开局按钮。房主取消后，以服务端 autoStartCancelled 和本地桌号、手号共同防止重连或其他设备自动开局。取消后必须 manual=true 且 handNumber 匹配才可手动开局。下一手清除取消状态。
+- 主动亮牌由 canShowCards 单独控制。前端使用 rules.showdownHoldRemaining、clock.js 和 actionNow，私人桌另检查 canAutoStartNextHand。
 
-- **本手结束后的主动亮牌**：`table.canShowCards` 为 true 时 `PokerRoom` 在控制面板渲染「亮出我的底牌」，点击 `emit('show-cards')` → `App.showCards()` → `api.showCards()`。服务端亮牌后重新下发 `canShowCards=false`，按钮自动消失。
-- **结果保留 5 秒**：`rules.showdownHoldRemaining(table, now)` 返回剩余毫秒（已过期为 0）。`PokerRoom` 用
-  `holdSeconds` 控制按钮：前 5 秒不渲染「开始下一局」，后 5 秒显示。公开桌的 10 秒倒计时从本手结束
-  立即启动，保留期结束只改变按钮可见性，**不能重置倒计时**；私人桌仍由
-  `canAutoStartNextHand(table, player, now)` 等窗口结束才起 3 秒倒计时。公开桌计时 watch 使用独立的
-  `autoTimerEligible`，不要直接监听私人桌资格值，否则它会在第 5 秒变化并重启公开桌计时。
-  时间判断必须传每 200ms 刷新的 `actionNow`，否则窗口过了按钮不会自己恢复。
 - **`actionClock`** 服务端 25s 倒计时；前端 200ms 轮询 `actionNow`；≤5s 进入 `urgent` 触发滴答音与震动。超时后服务端自动 CHECK/FOLD，客户端会收到新版本。
 - **跨设备登录**：登录码可为 4 位数字或 12 位字母数字，12 位展示为 `XXXX-XXXX-XXXX`（仅展示用），存储时去横杠大写。复制按钮使用 `navigator.clipboard.writeText`，失败需 toast 提示。
 - 朋友局只要有未离桌的真人桌上筹码为零，前端 `canStart` 与服务端 `PokerTable.start` 都阻止手动和自动开局，等待补码或离桌。私人桌沿用补码确认规则。
@@ -723,8 +743,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 `GameStore` 的 accounts 按账号保存含战绩的 JSON，active_tables 按牌桌保存内部快照，chip_ledger 记录账号余额增减。
 普通牌局指令在牌桌锁内生成快照，余额、战绩、流水和牌桌写入同一事务后才广播。失败恢复上次已提交快照。
 牌堆与玩家状态采用专用字段编解码器，clock 和 deckFactory 是运行时依赖。切勿把内部快照直接返回客户端。
-改动持久化字段时核对 SCHEMA 和迁移路径，运行 SqliteRecoveryTest。管理员跨桌批量重设仍逐桌执行。
-
+GameStore 的 SCHEMA 为 2，v1 升级为 chip_ledger 增加 wallet，历史流水标 LEGACY，新流水区分 HUMAN 和 AI。核对待处理钱包事件恢复及快照兼容性，运行 SqliteRecoveryTest 与 WalletIsolationTest。重启恢复时行动者至少保留 10 秒，不能缩短原本更长的剩余时间。
 
 | 文件 | 内容 | 写入位置 | 备注 |
 |---|---|---|---|
@@ -733,15 +752,15 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 | 牌桌状态 | 无 | 进程内 `ConcurrentHashMap<UUID,PokerTable>` | 重启清空 |
 | 玩家聊天/表情 | 无 | 无 | 仅实时广播 |
 
-环境变量（`compose.yml` 已默认）：`SERVER_PORT=8080`、`POKER_ALLOWED_ORIGINS=http://localhost:8088`、`POKER_SETTINGS_FILE=/var/lib/poker/settings.properties`、`POKER_ACCOUNTS_FILE=/var/lib/poker/accounts.json`、可选 `POKER_ADMIN_TOKEN=<口令>`。Docker 镜像以 `poker` 非 root 用户运行，宿主挂载 `poker-data` 卷即可持久化。
+环境变量（`compose.yml` 已默认）：`SERVER_PORT=8080`、`POKER_ALLOWED_ORIGINS=http://localhost:8088`、`POKER_SETTINGS_FILE=/var/lib/poker/settings.properties`、`POKER_ACCOUNTS_FILE=/var/lib/poker/accounts.json`、`POKER_DATABASE_FILE` 默认空。管理员口令需另行注入 POKER_ADMIN_TOKEN。Docker 镜像以 `poker` 非 root 用户运行，宿主挂载 `poker-data` 卷即可持久化。
 
-## 7. 测试策略与命名
+## 7. 代码变更的测试策略与命名
 
 - 后端 JUnit 5 + AssertJ，文件以 `Test.java` 结尾，镜像放置在同包测试目录（`backend/src/test/java/com/example/poker/...`）。
 - 领域测试用 `PokerTable` 包内构造函数（`Supplier<Deck>` 注入）做确定性测试。`service` 测试用 `TableService` 的测试构造器，绕开 Spring。
 - 前端 Vitest + jsdom，测试文件 `*.test.js` 与被测代码同目录。`npm test -- --passWithNoTests`、`npm run build` 必须通过才能合入。
-- 提交前需 `cd backend && mvn clean verify` 与 `cd frontend && npm ci && npm test -- --passWithNoTests && npm run build` 全绿。
-- 当前基线（2026-10-25）：后端 **73** 个用例 / 19 个测试类，前端 **93** 个用例 / 20 个测试文件。数字掉下去说明漏了回归。
+- 代码代码代码提交前需 `cd backend && mvn clean verify` 与 `cd frontend && npm ci && npm test -- --passWithNoTests && npm run build` 全绿。
+- 回归重点见 RunTwiceTest、TournamentTest、WalletIsolationTest、SqliteRecoveryTest、PokerTableWalletTest 和前端 wallet.test.js、rules.test.js。对照基线检查用例，禁止为加速删减测试。
 
 ## 8. 本地开发与排错
 
@@ -791,22 +810,29 @@ mvn -B spring-boot:run
 ## 9. 已知待办与边界
 
 - 两种存储模式均为单实例，**不支持水平扩容**。
-- 无盲注结构变化 / 无多桌大厅聚合 / 无观察者 / 无聊天。
-- 单挑河牌枚举 990 种对手底牌，其余情况用蒙特卡洛抽样（AI 入门 80 次、标准 260 次、进阶 650 次、建议 900 次）。跟注成本和可争夺底池按玩家筹码封顶。
+- 普通桌使用建桌时的盲注，锦标赛按手数升盲。AI 决策见 PokerAiStrategy，真人建议见 PokerAdvisor。
+
 - 私人桌创建参数 `aiProfile` 支持 `level`（EASY、STANDARD、ADVANCED）和 `style`（BALANCED、TIGHT、AGGRESSIVE、MIXED）。省略时使用标准均衡。
 - 个人视图的 `myHandCategory` 只根据请求者自己的底牌和公共牌计算，禁止写入广播。
 - 复盘只向参与该手的座位下发。只记录公开行动、公共牌、底池和结果，不写入底牌。
 - 行动倒计时到 0 由服务端每 500ms 检查：无跟注金额则自动 CHECK，否则 FOLD；暂离与断线仍会计时。
-- README 中关于"不支持全押/边池/账号/重连"的描述已过时，**真实能力以本文件为准**。
+- 发现 README 或手册与实现冲突时核对实际分支、调用路径和测试，按 §10 同步纠正。
 
-## 10. 修改工作流建议
+## 10. 开发与提交规范（所有开发者及 AI 助手必读）
+
+**每次提交前都必须检查 AGENTS.md。** 开工先核对当前分支与远端基线，保留其他人的未提交改动。提交前同时检查工作区、暂存区和相对基线的完整 diff。多人或多模型并行时，合并后再次核对。
+
+- 新功能、业务规则、权限、默认值、时序、架构、API、数据结构、配置、构建或发布流程变化，必须在同一提交中更新对应章节。影响用户操作时同步 README。重要故障修复记录触发条件、正确行为和回归用例。
+- 就地修正旧规则，交叉检查代码地图、接口表、示例、边界和排错说明。涉及余额、迁移或重启时检查旧数据兼容、幂等和回滚。禁止只追加一段新说明而保留冲突内容。
+- 纯样式、内部重构或测试变更若不影响手册，可保持原文，在交付说明中写明判断依据。提交或 PR 说明列出文档章节、实际执行的检查、未验证项及部署影响。不可把待运行的 CI 写成已经通过。
+- 纯文档变更核对源码、测试、路径、示例和章节引用，执行 git diff --check，按 §14 检查发布范围。代码变更执行 §7，另按影响范围补充以下验证。
 
 1. 明确改动落在哪一层（领域 / 服务 / Controller / 前端 service / 视图）。
 2. 若改领域规则，先写领域单测（`PokerTableTest` 系列）再改实现。
 3. 若改前端交互，先在 `services/*.test.js` 加纯逻辑用例，再改组件。
 4. 若改 API 形状，同步更新 `Requests/TableViews/AccountViews` 三个 record + 前端 `api.js`。
 5. 若引入新环境变量，更新 `compose.yml` 的 `backend.environment` 与 `application.yml` 默认值。
-6. CI 跑通 `mvn clean verify` + `npm test -- --passWithNoTests` + `npm run build`。
+6. CI 实际命令见 §14，改动发布脚本时运行 bash .github/scripts/test-release.sh。
 
 > 具体某类改动要碰哪些文件、有哪些坑，见 **§12 改动 cookbook**；踩过的坑集中在 **§13 已知陷阱与排查**。
 
@@ -817,7 +843,6 @@ mvn -B spring-boot:run
 | 状态码 | 触发条件 | 处理建议 |
 |---|---|---|
 | 400 `还没轮到你行动` | 当前 playerId 与 `currentTurnSeat` 不匹配 | 等 STOMP 推送新版本后用最新 `currentTurnSeat` |
-| 400 `牌局进行中，暂不能加入` | `phase` 不是 `WAITING/SHOWDOWN` | 在 SHOWDOWN 后再 join，或等下一局 |
 | 400 `牌桌已满` | `players.size() >= maxPlayers` | 客户端把"入座"按钮 disable |
 | 400 `座位已被占用` | 换座目标 `seat` 已被他人占用 | 前端空座位才可点，点击前已过滤已占座位 |
 | 400 `座位号无效` | 换座目标 `seat` 超出 `[0, maxPlayers)` | 前端只渲染 `maxPlayers` 个座位 |
@@ -827,10 +852,10 @@ mvn -B spring-boot:run
 | 400 `钱包金币不足` | 追加带入超过钱包 | 「追加带入」按钮按钱包上限禁用 |
 | 400 `带入筹码必须在 X 到 Y 之间` | 违反 `PokerSettings.validate()` | UI 提示并 clamp 到范围 |
 | 400 `账号已有保留座位` | 同一账号在别桌 | 先 `restoreAccountSeat()` 回到原桌 |
-| 400 `私人牌桌不能从大厅加入` | 大厅 join 私人桌 | 应通过 `POST /tables` 创建 + join，或分享邀请码（未实现） |
+| 400 `私人牌桌不能从大厅加入` | 从大厅加入私人桌 | 原玩家恢复座位，其他玩家选择公开桌 |
 | 401 `管理员口令错误` | `AdminController.authorize` 失败 | 设置 `POKER_ADMIN_TOKEN` 后重启 |
-| 404 `牌桌不存在` | TableService 已删除该 table | 重新进入大厅 |
-| 400 `重连凭证无效` | reconnectToken 不匹配 | 清 localStorage，让用户重新入座 |
+| 400 TABLE_CLOSED | 牌桌已关闭 | 退出牌桌并回大厅 |
+| 400 INVALID_SESSION | 座位凭证不匹配 | 通过账号恢复座位，见 §3.7 |
 
 ### 11.2 日志与监控
 
@@ -928,17 +953,17 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 
 **规则**（用户 2026-11-03 定稿）：
 
-- 唯一赢下**主池**的玩家拿 1 个鱿鱼标记；**主池平分不发**，**只赢边池不发**。
+- 单牌面单牌面单牌面唯一赢下**主池**的玩家拿 1 个鱿鱼标记；**主池平分不发**，**只赢边池不发**。
 - 标记可以**累计**（同一玩家多手连赢就多个）。
-- 标记发完后，**所有没有标记的人都是鱿鱼**，要给**每个有标记的玩家各 xx BB**（AI 座位同样参与）。
+- 标记发完后，**所有没有标记的人都是鱿鱼**，要给**每个有标记的玩家各 squidPenaltyBigBlinds BB**（AI 座位同样参与）。
 - 赔付筹码不足时**不允许开始下一局**，必须先结清赔付。
-- **罚金从比赛筹码扣、钱包不自动扣（2026-11-29）**：`paySquidObligation()` 对真人和 AI 一律
+- **罚金优先于预约和归零补码**。paySquidObligation() 对真人和 AI 使用
   `allowReserve=true`，按 桌上 → 比赛备用 的顺序自动扣（备用本来就是这场比赛的钱，不必让真人多点一次结算）。
   朋友局在所有底池派完后计算罚金，比赛筹码不足时从钱包追加差额。未付清的余额阻止开局，结算离桌后免除余款。
   全桌赔付处理完再执行预约和归零补码。私人桌仅在已预约补码时自动追加，耗尽后仍免除余款。
 - **欠款人离桌**：`settleSquidDebtBeforeLeaving()` 先把钱包全部调进备用（`rebuy(wallet)`），再用全部筹码付清，
   付不清的免除。
-- 一轮结束后标记清空、标记池恢复，机制**重复**。
+- 一轮结束后保留标记和明细，下一手开局才重置。
 
 **代码位置**：
 
@@ -947,7 +972,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 | 领域 | `domain/PokerTable.java` | `squidGame/squidMarkerTotal/squidPenaltyBigBlinds` 配置；`grantSquidMarker()` 发标记；`resolveSquidRound()` 判鱿鱼；`applySquidPayments()` 执行赔付；`settleSquidPenalty()` 补码后结清；`ensureNoPendingSquidPenalty()` 卡开局；`paySquidObligation()` 统一赔付（AI/离桌者动用备用、赔光免除） |
 | 领域 | `domain/SquidObligation.java` | 一笔「鱿鱼 → 收赔付的人」赔付明细：`total` 应赔、`paid` 已赔、`amount()` 欠款、`settled()` 是否结清 |
 | 领域 | `domain/PlayerState.java` | `squidMarkers`（累计）、`transferChips()`（赔付转移，不计入下注）、`drawFromReserve()`（AI/离桌者赔付动用备用，不改状态） |
-| DTO | `dto/Requests.java` | `squidGame` / `squidMarkerCount`(2–60) / `squidPenaltyBigBlinds`(1–100) |
+| DTO | `dto/Requests.java` | `squidGame` / `squidMarkerCount`(2–90) / `squidPenaltyBigBlinds`(1–100) |
 | DTO | `dto/TableViews.java` | `TableView.squid`（`SquidView`）、`PlayerView.squidMarkers/squidId/squidDebt`、`SquidView.settlements`（`SquidSettlement` 列表） |
 | 接口 | `POST /api/tables/{id}/squid/settle` | 鱿鱼补码后调用结清赔付 |
 | 前端 | `services/rules.js` | `squidPenaltyPending()`、`squidPenaltyPrompt()`、`isSquidPayer()`；**`canStart()` 在赔付挂账时返回 false** |
@@ -961,11 +986,11 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 - 明细来自 `SquidView.settlements`，每条含 `squid/recipient/amount/paid/outstanding/settled`。
 - **易错**：已结清的 `SquidObligation` **不能删**。早前 `applySquidPayments()` / `settleSquidPenalty()`
   里的 `removeIf(amount <= 0)` 会让结算框在赔付完成瞬间消失。现在改为保留条目、
-  用 `total - paid` 算欠款，`squidPenaltyPending` 由 `squidDebt` 是否有正值决定。
+  用应赔减实付和免除算欠款，squidPenaltyPending 由 squidDebt 是否有正值决定。
 
 **易错点**：
 
-- **主池 = `potIndex == 0`**：`showdown()` 里 `potIndex++` 之后才判断，所以发标记的判断要放在 `potIndex++` **之前**。
+- 主池在 potIndex == 0 时累计份额，全部牌面结算后仅给唯一领先者发一个标记，见 §3.8。
 - **无人争抢获胜**（`awardUncontested`）也是唯一赢家赢主池，**要发标记**。
 - **标记和鱿鱼名单要留到下一局开始才清空**（`squidRoundResolved` 标志），否则结果画面看不到「谁拿了几个标记 / 谁被判鱿鱼」。清空动作在 `start()` 里做。
 - **赔付在每手结束时立刻执行**（能付多少付多少），付不完的部分记成 `squidObligations` 挂账。
@@ -975,10 +1000,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
   服务层先调用 `settleDepartingDebts()`，再通过 `saveSeats()` 一次落盘双方余额和战绩，最后释放座位。
   同一手补赔更新原战绩，计算盈亏扣除追加带入。账单满足应赔 = 实付 + 免除 + 欠款。
 
-**测试**：`backend/.../domain/PokerTableSquidTest.java`（18 例，含 AI 自动赔付 / 离桌结清）、
-`frontend/src/components/PokerRoom.squid.test.js`（10 例）、
-`frontend/src/services/rules.test.js`（3 例）。
-端到端冒烟脚本：`.workbuddy/smoke_squid.py`（37 项断言，需先起隔离实例，见 §13.12）。
+**测试**：PokerTableSquidTest.java、PokerRoom.squid.test.js、rules.test.js 及双牌面 RunTwiceTest.java。
 
 ## 13. 已知陷阱与排查
 
@@ -1034,7 +1056,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 —— 它的视口是真的（`documentElement.clientWidth` 就是 390），`page.screenshot()` 也不会裁。
 （备选：页面里塞一个 390×844 的 `<iframe src="/">`（同源，媒体查询按 iframe 宽度生效），
 用 `frame.contentDocument` 量 `getBoundingClientRect()`。）
-本项目的排查脚本在 `.workbuddy/`（gitignore）：`measure_lobby*.mjs` / `measure_prod_lobby.mjs`。
+历史本地脚本未随仓库提供，曾存放在 `.workbuddy/`（gitignore）：`measure_lobby*.mjs` / `measure_prod_lobby.mjs`。
 Playwright 在 npx 缓存里可用（`C:/Users/User/AppData/Local/npm-cache/_npx/*/node_modules/playwright`），
 配 `chromium.launch({ channel: 'chrome' })`。
 
@@ -1069,7 +1091,7 @@ journalctl -u poker-game -f           # 日志不再只往 /var/log/poker-backen
 `tr "\0" "\n" < /proc/$(ss -ltnp | grep ':18080' | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)/environ | grep ADMIN`。
 `StateDirectory=poker-game` 也在 drop-in 里，等价 `STATE_DIRECTORY=/var/lib/poker-game`。
 
-### 13.9 远程重启别用 `pkill -f <jar 名>`
+### 13.8.2 远程重启别用 `pkill -f <jar 名>`
 `pkill -f poker-backend-1.0.0.jar` 会连**正在执行这条命令的 ssh/bash 自身**一起杀掉（它的命令行里就含这个字符串），表现为 ssh 直接断连、输出丢失、退出码 255。
 
 生产现在由 systemd 托管，**要重启就用 `systemctl restart poker-game`**（见 §13.8.1），压根不需要找 PID。
@@ -1081,7 +1103,7 @@ journalctl -u poker-game -f           # 日志不再只往 /var/log/poker-backen
 一次误杀就把生产带上（已经发生过两次）。即便现在是 systemd，`pgrep -f java` 依旧会命中自己的 shell。
 要区分「生产实例」和「临时冒烟实例」时，**永远按端口认 PID，不要按命令行或用户名猜**。
 
-### 13.10 金额输入框不要绑 `step=bigBlind`
+### 13.10.1 金额输入框不要绑 `step=bigBlind`
 HTML `<input type=number>` 的 `step` 校验基准是 `min`，不是 0。曾经给「最低/默认/最高带入」和「调整金额」写了
 `min="1" :step="table.bigBlind"`，大盲 50 时合法值变成 `1,51,101…`，想填 5000 会被浏览器拦下并提示“最接近的有效值为 4951 和 5001”
 —— 连内置预设 5000/10000/20000 都存不进去。金额类输入统一 `step="1"`（任意整数），规则校验交给服务端 `PokerSettings.validate()`。
@@ -1091,17 +1113,7 @@ HTML `<input type=number>` 的 `step` 校验基准是 `min`，不是 0。曾经�
 **注意**：必须从 git 对象库取内容（`git cat-file blob $(git rev-parse HEAD:<path>)`），不要直接读工作区文件——Windows 工作区是 CRLF，直接上传会把仓库里的 LF 全改成 CRLF。
 
 ### 13.12 会改线上真实数据的功能，冒烟要起隔离实例
-像「管理员一键把所有账号筹码设成同一个值」这种**一发请求就改全表**的接口，绝不能拿生产的 `accounts.json` 试
-（线上账号是真人玩家的余额）。做法：用同一个 jar 在服务器本机另起一个临时实例——`SERVER_PORT=18081`、
-`SERVER_ADDRESS=127.0.0.1`、`STATE_DIRECTORY=/tmp/xxx`（账号文件随之落在这个空目录），
-冒烟脚本（`python3`，见 `.workbuddy/smoke_*.py`）打 18081；跑完停掉临时实例并 `rm -rf` 临时目录。
-生产侧只做**只读**核对：`/actuator/health`、`GET /api/admin/accounts` 条数、`GET /api/tables`、nginx 首页 assets 文件名。
-
-**收尾只认端口，不认 `pgrep -f`**：`pgrep -f` 的匹配范围是整条命令行，而执行它的 ssh/bash 命令行里必然含同样的关键字
-（`java`、jar 名、端口号都会命中自己）。生产由 systemd 托管后，service 里同样含这些关键字，
-`pgrep -f java` 依然会误伤——已经因此误杀过两次。
-正确写法：`PID=$(ss -ltnp | grep ':18081' | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2); kill "$PID"`。
-想用 PID 文件也行，但必须**先在前台 `mkdir`**，再后台启动——`mkdir ... && cd ... & echo $! > pid` 会因为 `&` 把整段丢进后台而写不到文件。
+所有写入冒烟使用独立临时目录、回环地址和空闲端口。显式隔离 POKER_ACCOUNTS_FILE、POKER_SETTINGS_FILE 和 POKER_DATABASE_FILE，避免继承生产路径。记录子进程 PID，核对命令行和监听端口再停止，仅清理本次临时目录。生产侧只做授权范围内的只读核对。
 
 ### 13.13 别拿「jar 整体哈希」或「单个 class 哈希」当一致性判据
 Spring Boot repackage 的 jar 每次打包时间戳都变，**整体 sha256 必然不同**，不能用来判断"线上是不是同一份代码"。
@@ -1147,7 +1159,7 @@ Use four-space indentation for Java and two spaces for JavaScript, Vue, YAML, an
 
 ### Testing Guidelines
 
-Backend tests use JUnit 5 and end in `Test.java`; frontend tests use Vitest and end in `.test.js`. Add regression tests for betting, side pots, reconnects, chip transfers, AI decisions, and responsive view helpers when changing those areas. Run both `mvn clean verify` and `npm test` before submitting; also run `npm run build` for UI changes.
+Backend tests use JUnit 5 and end in `Test.java`; frontend tests use Vitest and end in `.test.js`. Add regression tests for betting, side pots, reconnects, chip transfers, AI decisions, and responsive view helpers when changing those areas. For code changes, run both `mvn clean verify` and `npm test` before submitting; also run `npm run build` for UI changes.
 
 ### Commit & Pull Request Guidelines
 
@@ -1166,7 +1178,7 @@ Do not commit `.env` files, credentials, admin tokens, or SSH keys. Configure al
 - PR 和手动 `check` 只验证。推送 main 按完整提交区间判定范围。文档和测试变更不发布。
 - 手动可选 `frontend`、`backend`、`both`。仅 main 可发布。找不到比较基准时停止，手动选择范围。
 - 测试、构建、发布脚本模拟检查全部通过后，发布任务使用 production 环境，服务器用 flock 串行执行。
-- 前端使用 dist，后端上传源码在服务器构建。联合发布先校验后端健康与金额配置，再切换前端并检查首页。
+- CI 并行执行 mvn -B test 和 npm test，随后模拟发布、打包并构建前端。发布使用 dist。CI 归档的 JAR 不直接上线，发布包携带 backend/src 和 pom.xml，服务器先离线 Maven 打包，失败再在线重试。联合发布先检查后端健康和金额配置，再切换前端。
 - 服务器脚本依赖 bash、flock、curl、cmp、Maven、JDK 17、systemd。部署私钥使用仓库 Secret `DEPLOY_SSH_KEY`。
 
 ### 14.2 带桌发布
@@ -1177,9 +1189,7 @@ Do not commit `.env` files, credentials, admin tokens, or SSH keys. Configure al
 
 ### 14.3 验证与回滚
 
-运行 `bash .github/scripts/test-release.sh` 模拟范围选择、无管理员凭证发布及回滚。
-备份目录位于 /opt/poker-game/backups/，target-commit 是本次目标提交。发布失败时恢复已切换组件，
-后端还原后重启、复检。回滚成功时任务仍失败，检查 RESTORED / RESTORE_FAILED 日志。仅还原程序，不还原数据。
+备份位于 /opt/poker-game/backups/。后端停服后先备份账号、数据库及相关状态文件，再切换 JAR。失败时前端可独立恢复。仅当后端能停止且状态文件与备份一致时才还原旧 JAR 并复检。若出现 STATE_CHANGED_ROLLBACK_BLOCKED，脚本尝试重新启动新版，检查 BACKEND_NEW_VERSION_RETAINED 或 BACKEND_RECOVERY_REQUIRED。禁止自动用旧数据覆盖新交易。回滚成功时任务仍标失败。
 进程强杀或主机掉电时需人工核对备份。生产机实际配置以发布时核实为准。
 
 ### 14.4 生产环境事实核对（2026-11-04）
@@ -1192,16 +1202,4 @@ Do not commit `.env` files, credentials, admin tokens, or SSH keys. Configure al
 - 服务器默认 `java` 是 **JDK 8**，跑不了 Spring Boot 3 的 jar（`UnsupportedClassVersionError`）。
   要手动起实例必须用 systemd 那个 JDK17：
   `/usr/lib/jvm/java-17-alibaba-dragonwell-17.0.19.0.20.10-1.alnx4.x86_64/bin/java`。
-- **在服务器上做隔离冒烟**（用线上这份 jar，不污染生产）：
-  ```bash
-  SERVER_PORT=18083 STATE_DIRECTORY=/tmp/squid-smoke-state \
-    nohup /usr/lib/jvm/java-17-alibaba-dragonwell-*.x86_64/bin/java \
-    -Xms128m -Xmx512m -jar /opt/poker-game/backend/target/poker-backend-1.0.0.jar \
-    > /tmp/smoke.log 2>&1 &
-  ```
-  结束后**按 PID kill**——`ps | grep 18083` 匹配不到（命令行里没有端口号），
-  用 `ps -eo pid,args | grep '[p]oker-backend'` 拿 PID 再 `kill`。
-- 部署后核对三件事：
-  1. `curl -s http://127.0.0.1:18080/actuator/health` → `{"status":"UP"}`
-  2. `ls -la /opt/poker-game/backend/target/poker-backend-1.0.0.jar` 的时间戳是本次构建时间
-  3. 线上 `assets/index-*.js` 里能 grep 到本次新增的标识串（如 `squidMarkerCount`）
+- 隔离冒烟见 §13.12。发布后检查健康、配置、实际部署产物和前端资源，按本次范围核实。
