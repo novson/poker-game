@@ -27,7 +27,7 @@ mkdir repo
   [[ $(bash "$scripts/scope.sh" check) == check ]]
   if bash "$scripts/scope.sh" auto missing 2>/dev/null; then exit 1; fi
 )
-export POKER_ROOT=$tmp/host POKER_ENV_FILE=$tmp/missing-config
+export POKER_ROOT=$tmp/host POKER_ACCOUNTS_FILE=$tmp/state/accounts.json POKER_DATABASE_FILE=$tmp/state/game.db
 export PATH="$tmp/bin:$PATH"
 mkdir -p bin frontend/dist backend/target "$POKER_ROOT"/{frontend/dist,backend/target}
 jar=backend/target/poker-backend-1.0.0.jar
@@ -44,7 +44,19 @@ case "${!#}" in
   *) exit 1 ;;
 esac
 SH
-printf '#!/bin/sh\necho restart >> restarts\n' >bin/systemctl
+cat >bin/systemctl <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  show) echo "$PPID" ;;
+  stop) echo stop >> restarts ;;
+  start)
+    echo start >> restarts
+    if [[ -f migrate-state ]] && grep -q new "$POKER_ROOT"/backend/target/*.jar; then
+      echo migrated > "$POKER_DATABASE_FILE"
+    fi ;;
+  *) exit 1 ;;
+esac
+SH
 printf '#!/bin/sh\nexit 0\n' >bin/mvn
 cp bin/mvn bin/sleep
 chmod +x bin/*
@@ -52,6 +64,8 @@ reset_host() {
   echo old > "$POKER_ROOT/$jar"
   echo old > "$POKER_ROOT/frontend/dist/index.html"
   : > restarts
+  mkdir -p "$(dirname "$POKER_DATABASE_FILE")"
+  echo original > "$POKER_DATABASE_FILE"
 }
 verify() {
   [[ $(cat "$POKER_ROOT/$jar") == "$1" ]]
@@ -62,21 +76,29 @@ release() { bash "$scripts/release.sh" "$1" test; }
 reset_host
 # Releases never query or close tables, even without admin credentials.
 release both
-verify new new 1
+verify new new 2
 reset_host
 release frontend
 verify old new 0
 reset_host
 touch bad-health
 if release both; then exit 1; fi
-verify old old 2
+verify old old 4
 rm bad-health
 reset_host
 touch bad-front
 if release both; then exit 1; fi
-verify old old 2
+verify old old 4
 rm bad-front
 reset_host
 release backend
-verify new old 1
+verify new old 2
+reset_host
+touch migrate-state bad-front
+if release both; then exit 1; fi
+verify new old 4
+[[ $(cat "$POKER_DATABASE_FILE") == migrated ]]
+# Migration backup is retained, but must not overwrite post-upgrade writes.
+find "$POKER_ROOT/backups" -path '*/state/*' -type f -exec grep -l '^original$' {} + | grep -q .
+rm migrate-state bad-front
 echo 'Release checks passed'

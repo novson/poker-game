@@ -90,6 +90,19 @@ class TournamentTest {
     }
 
     @Test
+    void paidTournamentAwardsGrossPrizeOnceFromFinalRank() {
+        var t = new Tournament(Tournament.Format.MAIN);
+        var ps = race(4, Tournament.Format.MAIN).players();
+        t.configureWallet(UUID.randomUUID(), ps.get(0).id(), 2000, 4);
+        for (int i=1; i<4; i++) ps.get(i).pay(60000);
+        t.finish(ps, Map.of(ps.get(0).id(),1000,ps.get(1).id(),500,ps.get(2).id(),400,ps.get(3).id(),400),
+                new PokerTable.HandReview(1, List.of(),2300,"",null,List.of(),List.of()));
+        assertThat(t.view(1,4).entryFee()).isEqualTo(2000);
+        assertThat(t.view(1,4).reward()).isEqualTo(5200);
+        assertThat(Tournament.prizes(1000,900).get(5)).isEqualTo(new Tournament.PrizeBand(46,135,1500));
+    }
+
+    @Test
     void titlesAndRecentActionsChangeAsOldHandsDropOutOfMemory() {
         var form = new TableForm();
         for (int i = 0; i < 3; i++) {

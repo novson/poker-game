@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 
 @Service
 public class AccountService {
-    private static final int FORMAT_VERSION = 2;
+    private static final int FORMAT_VERSION = 3;
     private static final int PROFILE_HISTORY_LIMIT = 100;
     private static final char[] LOGIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray();
     private static final Pattern CUSTOM_LOGIN_CODE = Pattern.compile("[A-Z0-9]{12}");
@@ -71,6 +71,10 @@ public class AccountService {
         if (database == null) {
             store = null;
             load(false);
+            if (storageFile != null && Files.exists(tournamentPath())) {
+                tournamentStore = new GameStore(tournamentPath(), Map::of);
+                replayTournamentEvents();
+            }
         } else {
             if (storageFile != null && database.toAbsolutePath().normalize().equals(storageFile.toAbsolutePath().normalize()))
                 throw new IllegalArgumentException("数据库与旧账号文件不能共用路径");
@@ -80,13 +84,26 @@ public class AccountService {
             });
             accounts.clear();
             accounts.putAll(store.accounts());
+            // Pre-upgrade private cash tables used the shared wallet; migrate their
+            // checkpoint bankroll to AI while preserving the existing friend balance.
+            var activeAi = store.tables().stream().filter(t -> t.privateTable() && !t.isTournament())
+                    .flatMap(t -> t.players().stream()).filter(p -> p.accountId() != null)
+                    .map(p -> p.accountId()).collect(java.util.stream.Collectors.toSet());
+            boolean migrated = false;
+            for (var account : List.copyOf(accounts.values())) {
+                if (account.aiChips() == null || account.tournamentEvents() == null) {
+                    accounts.put(account.id(), migrate(account, activeAi.contains(account.id())));
+                    migrated = true;
+                }
+            }
+            if (migrated) persist();
         }
     }
 
     synchronized List<PokerTable> restoredTables() {
         if (store != null) return store.tables();
-        if (storageFile == null || !Files.exists(tournamentPath())) return List.of();
-        tournamentStore = new GameStore(tournamentPath(), Map::of);
+        if (tournamentStore == null) return List.of();
+        replayTournamentEvents();
         return tournamentStore.tables();
     }
 
@@ -100,6 +117,7 @@ public class AccountService {
     }
 
     public synchronized AccountViews.AccountSession create(String rawNickname) {
+        replayTournamentEvents();
         String nickname = normalizeNickname(rawNickname);
         if (accounts.values().stream().anyMatch(account -> account.nickname().equalsIgnoreCase(nickname)))
             throw new IllegalArgumentException("该昵称已绑定账号，请使用跨设备登录码登录");
@@ -107,13 +125,15 @@ public class AccountService {
         Instant now = Instant.now();
         String loginCode = generateLoginCode();
         StoredAccount account = new StoredAccount(UUID.randomUUID(), UUID.randomUUID(), nickname,
-                settings.values().totalChips(), hashLoginCode(loginCode), now, now, List.of(), null);
+                settings.values().totalChips(), hashLoginCode(loginCode), now, now, List.of(), null,
+                settings.values().totalChips(), List.of());
         accounts.put(account.id(), account);
         persist();
         return new AccountViews.AccountSession(account.id(), account.token(), loginCode, profileOf(account));
     }
 
     public synchronized AccountViews.AccountSession login(String rawNickname, String rawLoginCode) {
+        replayTournamentEvents();
         String nickname = normalizeNickname(rawNickname);
         String loginCode = normalizeLoginCode(rawLoginCode);
         StoredAccount account = accounts.values().stream()
@@ -139,6 +159,7 @@ public class AccountService {
     }
 
     public synchronized List<AccountViews.AdminAccount> adminList() {
+        replayTournamentEvents();
         return accounts.values().stream().map(this::adminView).toList();
     }
 
@@ -170,7 +191,7 @@ public class AccountService {
         StoredAccount updated = new StoredAccount(account.id(), account.token(), nickname,
                 account.chips(),
                 loginCode == null ? account.loginCodeHash() : hashLoginCode(loginCode),
-                account.createdAt(), Instant.now(), account.hands(), mappedName);
+                account.createdAt(), Instant.now(), account.hands(), mappedName, account.aiChips(), account.tournamentEvents());
         accounts.put(account.id(), updated);
         persist();
         return new AccountViews.AdminAccountUpdate(adminView(updated),
@@ -184,7 +205,7 @@ public class AccountService {
     }
 
     private AccountViews.AdminAccount adminView(StoredAccount account) {
-        return new AccountViews.AdminAccount(account.id(), account.nickname(), account.chips(),
+        return new AccountViews.AdminAccount(account.id(), account.nickname(), account.chips(), account.aiChips(),
                 account.createdAt(), account.lastSeenAt(), account.hands().size(), account.mappedName());
     }
 
@@ -198,7 +219,7 @@ public class AccountService {
                 ? generateLoginCode() : formatLoginCode(requireCustomLoginCode(requestedCode));
         ensureCodeUnused(loginCode, account.id());
         StoredAccount updated = new StoredAccount(account.id(), account.token(), account.nickname(),
-                account.chips(), hashLoginCode(loginCode), account.createdAt(), Instant.now(), account.hands(), account.mappedName());
+                account.chips(), hashLoginCode(loginCode), account.createdAt(), Instant.now(), account.hands(), account.mappedName(), account.aiChips(), account.tournamentEvents());
         accounts.put(account.id(), updated);
         persist();
         return new AccountViews.LoginCode(loginCode);
@@ -225,14 +246,14 @@ public class AccountService {
     public synchronized AccountViews.Profile profile(UUID accountId, UUID accountToken) {
         StoredAccount account = authenticate(accountId, accountToken);
         StoredAccount touched = new StoredAccount(account.id(), account.token(), account.nickname(),
-                account.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands(), account.mappedName());
+                account.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands(), account.mappedName(), account.aiChips(), account.tournamentEvents());
         accounts.put(account.id(), touched);
         return profileOf(touched);
     }
 
     public synchronized StoredIdentity identity(UUID accountId, UUID accountToken) {
         StoredAccount account = authenticate(accountId, accountToken);
-        return new StoredIdentity(account.id(), account.nickname(), account.chips());
+        return new StoredIdentity(account.id(), account.nickname(), account.chips(), account.aiChips());
     }
 
     public synchronized void updateBalance(UUID accountId, int chips) {
@@ -241,7 +262,7 @@ public class AccountService {
         StoredAccount account = require(accountId);
         if (account.chips() == chips) return;
         accounts.put(accountId, new StoredAccount(account.id(), account.token(), account.nickname(), chips,
-                account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands(), account.mappedName()));
+                account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands(), account.mappedName(), account.aiChips(), account.tournamentEvents()));
         persist();
     }
 
@@ -256,12 +277,73 @@ public class AccountService {
         hands.add(new StoredHand(UUID.randomUUID(), Instant.now(), result.tableId(), result.tableName(),
                 result.handNumber(), result.mode(), normalizeResult(result.result()), result.netChips(),
                 result.endingChips()));
-        accounts.put(accountId, new StoredAccount(account.id(), account.token(), account.nickname(),
-                result.endingChips(), account.loginCodeHash(), account.createdAt(), Instant.now(), List.copyOf(hands), account.mappedName()));
+        accounts.put(accountId, withBalance(account, "AI".equals(result.mode()), result.endingChips(), List.copyOf(hands)));
         persist();
     }
 
-    record SeatUpdate(UUID accountId, int chips, HandResult hand) {}
+    record SeatUpdate(UUID accountId, int chips, HandResult hand, boolean aiWallet) {
+        SeatUpdate(UUID accountId, int chips, HandResult hand) {
+            this(accountId, chips, hand, hand != null && "AI".equals(hand.mode()));
+        }
+    }
+    record WalletEvent(String id, UUID accountId, int delta) {}
+
+    private StoredAccount withBalance(StoredAccount account, boolean aiWallet, int chips, List<StoredHand> hands) {
+        return new StoredAccount(account.id(), account.token(), account.nickname(),
+                aiWallet ? account.chips() : chips, account.loginCodeHash(), account.createdAt(),
+                Instant.now(), hands, account.mappedName(), aiWallet ? chips : account.aiChips(),
+                account.tournamentEvents());
+    }
+
+    private StoredAccount migrate(StoredAccount account, boolean hasActiveAi) {
+        int initialAi = account.aiChips() == null ? (hasActiveAi ? account.chips() : settings.values().totalChips()) : account.aiChips();
+        if (initialAi < 0) throw new IllegalStateException("AI 金币不能为负数");
+        return new StoredAccount(account.id(), account.token(), account.nickname(), account.chips(),
+                account.loginCodeHash(), account.createdAt(), account.lastSeenAt(), account.hands(),
+                account.mappedName(), initialAi, account.tournamentEvents() == null ? List.of() : account.tournamentEvents());
+    }
+
+    private List<WalletEvent> tournamentEvents(PokerTable table) {
+        if (table == null || table.tournamentWalletAccount() == null || table.tournamentEntryFee() <= 0) return List.of();
+        var result = new ArrayList<WalletEvent>();
+        result.add(new WalletEvent(table.id() + ":ENTRY", table.tournamentWalletAccount(), -table.tournamentEntryFee()));
+        if (table.tournamentReward() != null)
+            result.add(new WalletEvent(table.id() + ":PRIZE", table.tournamentWalletAccount(), table.tournamentReward()));
+        return result;
+    }
+
+    private Map<UUID, StoredAccount> applyEvents(List<WalletEvent> events) {
+        var changes = new LinkedHashMap<UUID, StoredAccount>();
+        for (var event : events) {
+            var account = changes.getOrDefault(event.accountId(), accounts.get(event.accountId()));
+            if (account == null) throw new IllegalStateException("锦标赛金币账号不存在");
+            if (account.tournamentEvents().stream().anyMatch(previous -> previous.id().equals(event.id()))) continue;
+            long value = (long)account.aiChips() + event.delta();
+            if (value < 0) throw new IllegalArgumentException("AI 金币不足，无法支付锦标赛报名费");
+            var recorded = new ArrayList<>(account.tournamentEvents());
+            recorded.add(event);
+            changes.put(account.id(), new StoredAccount(account.id(), account.token(), account.nickname(),
+                    account.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), account.hands(),
+                    account.mappedName(), (int)Math.min(Integer.MAX_VALUE, value), List.copyOf(recorded)));
+        }
+        return changes;
+    }
+
+    private void replayTournamentEvents() {
+        if (tournamentStore == null) return;
+        var events = tournamentStore.pendingEvents();
+        if (events.isEmpty()) return;
+        var changes = applyEvents(events);
+        if (!changes.isEmpty()) {
+            var snapshot = new LinkedHashMap<>(accounts);
+            snapshot.putAll(changes);
+            persist(snapshot);
+            accounts.putAll(changes);
+        }
+        // A failure here is harmless: recorded event IDs make the retry idempotent.
+        tournamentStore.clearEvents(events);
+    }
+
 
     // One snapshot per table command. A later penalty adjusts the original hand in place.
     synchronized void saveSeats(List<SeatUpdate> updates) {
@@ -271,10 +353,19 @@ public class AccountService {
     synchronized void saveSeats(List<SeatUpdate> updates, PokerTable table, boolean closed) {
         if (store == null && table != null && table.isTournament() && storageFile != null) {
             if (tournamentStore == null) tournamentStore = new GameStore(tournamentPath(), Map::of);
-            tournamentStore.save(null, table, closed);
+            replayTournamentEvents();
+            var events = tournamentEvents(table).stream().filter(event -> {
+                var account = accounts.get(event.accountId());
+                return account == null || account.tournamentEvents().stream().noneMatch(previous -> previous.id().equals(event.id()));
+            }).toList();
+            // Validate before committing. Checkpoint and pending wallet events are
+            // committed together; JSON applies them exactly once by durable event ID.
+            applyEvents(events);
+            tournamentStore.save(null, table, closed, events);
+            replayTournamentEvents();
             return;
         }
-        Map<UUID, StoredAccount> changes = new LinkedHashMap<>();
+        Map<UUID, StoredAccount> changes = applyEvents(tournamentEvents(table));
         for (var update : updates) {
             var account = require(update.accountId());
             if (update.chips() < 0) throw new IllegalArgumentException("账号筹码不能为负数");
@@ -294,9 +385,8 @@ public class AccountService {
                     hands = List.copyOf(revised);
                 }
             }
-            if (hands != account.hands() || account.chips() != update.chips())
-                changes.put(account.id(), new StoredAccount(account.id(), account.token(), account.nickname(),
-                        update.chips(), account.loginCodeHash(), account.createdAt(), Instant.now(), hands, account.mappedName()));
+            if (hands != account.hands() || (update.aiWallet() ? account.aiChips() : account.chips()) != update.chips())
+                changes.put(account.id(), withBalance(account, update.aiWallet(), update.chips(), hands));
         }
         if (changes.isEmpty()) {
             if (store != null && table != null) store.save(null, table, closed);
@@ -322,6 +412,7 @@ public class AccountService {
     }
 
     private StoredAccount require(UUID accountId) {
+        replayTournamentEvents();
         StoredAccount account = accounts.get(accountId);
         if (account == null) throw new IllegalArgumentException("账号不存在");
         return account;
@@ -332,7 +423,7 @@ public class AccountService {
                 .sorted(Comparator.comparing(StoredHand::playedAt).reversed())
                 .limit(PROFILE_HISTORY_LIMIT).toList();
         List<AccountViews.HandRecord> history = newest.stream().map(this::handView).toList();
-        return new AccountViews.Profile(account.id(), account.nickname(), account.chips(), account.createdAt(),
+        return new AccountViews.Profile(account.id(), account.nickname(), account.chips(), account.aiChips(), account.createdAt(),
                 stats(account.hands(), ignored -> true), stats(account.hands(), hand -> "AI".equals(hand.mode())),
                 stats(account.hands(), hand -> "HUMAN".equals(hand.mode())), history);
     }
@@ -398,15 +489,19 @@ public class AccountService {
         if (storageFile == null || Files.notExists(storageFile)) return;
         try {
             Snapshot snapshot = mapper.readValue(storageFile.toFile(), Snapshot.class);
-            if (importing && (snapshot.version() != FORMAT_VERSION || snapshot.accounts() == null))
+            if ((importing && (snapshot.version() != 2 && snapshot.version() != FORMAT_VERSION || snapshot.accounts() == null))
+                    || snapshot.version() > FORMAT_VERSION)
                 throw new IOException("旧账号文件结构或版本不匹配");
             if (snapshot.accounts() == null) return;
+            boolean migrated = false;
             for (var account : snapshot.accounts()) {
                 if (importing && (account.id() == null || account.token() == null || account.nickname() == null
                         || account.hands() == null || account.chips() < 0 || accounts.containsKey(account.id())))
                     throw new IOException("旧账号数据缺失或重复");
-                accounts.put(account.id(), account);
+                if (account.aiChips() == null || account.tournamentEvents() == null) migrated = true;
+                accounts.put(account.id(), migrate(account, false));
             }
+            if (migrated && !importing) persist(accounts);
         } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("账号数据读取失败: " + storageFile, exception);
         }
@@ -453,13 +548,14 @@ public class AccountService {
         return Path.of("data", "accounts.json");
     }
 
-    public record StoredIdentity(UUID id, String nickname, int chips) {}
+    public record StoredIdentity(UUID id, String nickname, int chips, int aiChips) {}
     public record HandResult(UUID tableId, String tableName, long handNumber, String mode,
                              String result, int netChips, int endingChips) {}
 
     private record Snapshot(int version, List<StoredAccount> accounts) {}
     record StoredAccount(UUID id, UUID token, String nickname, int chips, String loginCodeHash,
-                                 Instant createdAt, Instant lastSeenAt, List<StoredHand> hands, String mappedName) {}
+                                 Instant createdAt, Instant lastSeenAt, List<StoredHand> hands, String mappedName,
+                                 Integer aiChips, List<WalletEvent> tournamentEvents) {}
     private record StoredHand(UUID id, Instant playedAt, UUID tableId, String tableName,
                               long handNumber, String mode, String result,
                               int netChips, int endingChips) {}

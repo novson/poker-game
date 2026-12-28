@@ -29,10 +29,13 @@ public class TableController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public TableViews.SessionView create(@Valid @RequestBody Requests.CreateTable request) {
+        // Older clients have no fee disclosure. Never silently start a charged tournament.
+        if (request.tournament() != null && request.accountId() != null && request.tournamentEntryFee() == null)
+            throw new IllegalArgumentException("请刷新页面并确认锦标赛报名费后入座");
         return service.create(request.tableName(), request.nickname(), request.accountId(), request.accountToken(),
                 request.maxPlayers(), request.privateTable(), request.aiPlayers(), request.buyIn(),
                 request.squidGame(), request.squidMarkerCount(), request.squidPenaltyBigBlinds(), request.aiProfile(), !Boolean.FALSE.equals(request.enhancedAnimations()), request.tournament(),
-                !Boolean.FALSE.equals(request.autoClose()), !Boolean.FALSE.equals(request.runTwice()));
+                !Boolean.FALSE.equals(request.autoClose()), !Boolean.FALSE.equals(request.runTwice()), request.tournamentEntryFee());
     }
 
     @PostMapping("/{tableId}/join")

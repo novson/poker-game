@@ -83,6 +83,16 @@ public final class PokerTable {
         return isTournament() ? tournament.view(handNumber, players, phase != GamePhase.WAITING && phase != GamePhase.SHOWDOWN) : null;
     }
 
+    public synchronized void configureTournamentWallet(UUID account, UUID player, int fee) {
+        if (!isTournament() || handNumber != 0 || !java.util.Objects.equals(requirePlayer(player).accountId(), account))
+            throw new IllegalStateException("仅可在锦标赛开始前设置报名费");
+        tournament.configureWallet(account, player, fee, maxPlayers);
+    }
+
+    public UUID tournamentWalletAccount() { return isTournament() ? tournament.walletAccount() : null; }
+    public int tournamentEntryFee() { return isTournament() ? tournament.entryFee() : 0; }
+    public Integer tournamentReward() { return isTournament() ? tournament.reward() : null; }
+
     private void requireCashTable() {
         if (isTournament()) throw new IllegalStateException("淘汰赛不允许补码、回收或追加带入");
     }

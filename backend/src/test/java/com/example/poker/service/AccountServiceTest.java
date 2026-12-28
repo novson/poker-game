@@ -43,6 +43,7 @@ class AccountServiceTest {
         assertThat(crossDevice.accountToken()).isEqualTo(session.accountToken());
         AccountViews.Profile profile = reloaded.profile(session.accountId(), session.accountToken());
         assertThat(profile.chips()).isEqualTo(10_125);
+        assertThat(profile.aiChips()).isEqualTo(10_005);
         assertThat(profile.overall().hands()).isEqualTo(2);
         assertThat(profile.overall().wins()).isEqualTo(1);
         assertThat(profile.overall().ties()).isEqualTo(1);
@@ -242,7 +243,8 @@ class AccountServiceTest {
         assertThat(table.phase().name()).isEqualTo("SHOWDOWN");
         assertThat(profile.ai().hands()).isEqualTo(1);
         assertThat(profile.ai().losses()).isEqualTo(1);
-        assertThat(profile.chips()).isEqualTo(table.players().stream()
+        assertThat(profile.chips()).isEqualTo(account.profile().chips());
+        assertThat(profile.aiChips()).isEqualTo(table.players().stream()
                 .filter(player -> player.id().equals(session.playerId()))
                 .findFirst().orElseThrow().goldChips());
     }

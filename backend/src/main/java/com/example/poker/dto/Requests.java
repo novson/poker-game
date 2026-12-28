@@ -46,7 +46,8 @@ public final class Requests {
             @Min(2) @Max(60) Integer squidMarkerCount,
             /** 鱿鱼赔付：给每个有标记的玩家赔多少个 BB（1–100）。 */
             @Min(1) @Max(100) Integer squidPenaltyBigBlinds, AiProfile aiProfile, Boolean enhancedAnimations,
-            com.example.poker.domain.Tournament.Format tournament, Boolean autoClose, Boolean runTwice) {}
+            com.example.poker.domain.Tournament.Format tournament, Boolean autoClose, Boolean runTwice,
+            @Min(1) @Max(10_000_000) Integer tournamentEntryFee) {}
 
     public record RunVote(@NotNull UUID playerId, @NotNull UUID reconnectToken,
                           @NotNull Long handNumber, @NotNull Boolean agree) {}

@@ -1129,3 +1129,7 @@ input[aria-invalid="true"] { border-color: #b97164; }
   .room-tools:has(.plan-toggle) .connection { display:none; }
   .room-shell .bankroll-actions .cash-excess { white-space:nowrap; }
 }
+.race-card .race-fee { color: var(--gold-1); }
+.race-card .race-fee.invalid { color: var(--danger, #ff9999); }
+.race-card .race-prizes { display: block; line-height: 1.5; }
+.account-bankroll small:not(:first-child) { margin-top: 6px; }

@@ -303,7 +303,7 @@ class SqliteRecoveryTest {
     }
 
     @Test
-    void restoresTournamentWithoutTouchingAccountOrGivingAdvice() {
+    void restoresTournamentWithoutTouchingFriendBalanceOrGivingAdvice() {
         var accounts = open();
         var alice = accounts.create("Alice");
         var first = tables(accounts);
@@ -330,6 +330,7 @@ class SqliteRecoveryTest {
         assertThat(tables(saved).adminList()).isEmpty();
         var profile = saved.profile(alice.accountId(), alice.accountToken());
         assertThat(profile.chips()).isEqualTo(10000);
+        assertThat(profile.aiChips()).isEqualTo(8000);
         assertThat(profile.overall().hands()).isZero();
     }
 
@@ -387,5 +388,6 @@ class SqliteRecoveryTest {
         var after = reopen.get();
         assertThat(tables(after).adminList()).isEmpty();
         assertThat(after.profile(a.accountId(), a.accountToken()).chips()).isEqualTo(10000);
+        assertThat(after.profile(a.accountId(), a.accountToken()).aiChips()).isEqualTo(8000);
     }
 }

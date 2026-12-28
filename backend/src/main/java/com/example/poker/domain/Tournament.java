@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Freezeout. Levels change only between hands. No wallet transactions. */
+/** Freezeout. Levels change only between hands. Tournament stacks and separate AI-wallet entry/prize terms. */
 public final class Tournament {
     public enum Format {
         MAIN(60_000, 8, new int[][] {
@@ -49,7 +49,8 @@ public final class Tournament {
     public record FieldView(int entrants, int tables, int rank, int average, boolean finalTable, List<Leader> leaders) {}
     public record View(Format format, int level, int interval, int remaining, int nextSmall, int nextBig,
                        int ante, int alive, Map<UUID,Integer> places, UUID champion, List<Highlight> highlights,
-                       FieldView field, boolean paused, boolean fastForward) {}
+                       FieldView field, boolean paused, boolean fastForward, int entryFee, Integer reward, List<PrizeBand> prizes) {}
+    public record PrizeBand(int first, int last, int reward) {}
     private Format format;
     private final Map<UUID,Integer> places = new HashMap<>();
     private final List<Highlight> highlights = new ArrayList<>();
@@ -57,6 +58,43 @@ public final class Tournament {
     private TournamentField field;
     private boolean paused;
     private boolean fastForward;
+    // Absent in legacy checkpoints: existing races remain free and award no wallet coins.
+    private UUID walletAccount;
+    private UUID walletPlayer;
+    private int entryFee;
+    private int entrants;
+    private Integer reward;
+
+    void configureWallet(UUID account, UUID player, int fee, int seats) {
+        if (walletAccount != null) throw new IllegalStateException("锦标赛报名费已锁定");
+        walletAccount = java.util.Objects.requireNonNull(account);
+        walletPlayer = java.util.Objects.requireNonNull(player);
+        if (fee <= 0) throw new IllegalArgumentException("报名费必须为正数");
+        entryFee = fee;
+        entrants = multi() ? 900 : seats;
+    }
+    UUID walletAccount() { return walletAccount; }
+    int entryFee() { return entryFee; }
+    Integer reward() { return reward; }
+
+    // Gross virtual prizes; entry fee is deducted separately.
+    public static List<PrizeBand> prizes(int fee, int entrants) {
+        if (fee <= 0) return List.of();
+        if (entrants == 900) return List.of(
+                new PrizeBand(1, 1, fee * 50), new PrizeBand(2, 2, fee * 30),
+                new PrizeBand(3, 3, fee * 20), new PrizeBand(4, 9, fee * 10),
+                new PrizeBand(10, 45, fee * 4), new PrizeBand(46, 135, fee + fee / 2));
+        int pool = Math.toIntExact((long)fee * entrants);
+        if (entrants <= 2) return List.of(new PrizeBand(1, 1, pool));
+        if (entrants <= 5) {
+            int first = (int)(pool * 65L / 100);
+            return List.of(new PrizeBand(1, 1, first), new PrizeBand(2, 2, pool - first));
+        }
+        int first = (int)(pool * 50L / 100), second = (int)(pool * 30L / 100);
+        return List.of(new PrizeBand(1, 1, first), new PrizeBand(2, 2, second),
+                new PrizeBand(3, 3, pool - first - second));
+    }
+
 
     void openField() { field = TournamentField.create(); }
     boolean multi() { return field != null; }
@@ -92,6 +130,12 @@ public final class Tournament {
             champion = alive.get(0).id();
             places.put(champion, 1);
         }
+        if (walletAccount != null && reward == null && places.containsKey(walletPlayer)) {
+            int place = places.get(walletPlayer);
+            reward = prizes(entryFee, entrants).stream()
+                    .filter(band -> place >= band.first() && place <= band.last())
+                    .mapToInt(PrizeBand::reward).findFirst().orElse(0);
+        }
         highlights.add(new Highlight(review.handNumber(), review.pot(), review.result()));
         highlights.sort(java.util.Comparator.comparingInt(Highlight::pot).reversed());
         if (highlights.size() > 3) highlights.remove(3);
@@ -109,6 +153,7 @@ public final class Tournament {
         int remaining = finished() || level == format.levels.length ? -1 : (int) (next - hand - 1);
         return new View(format, level, format.interval, remaining, format.small(next), format.big(next),
                 format.big(hand), finished() ? 1 : seats - places.size() + (multi() ? field.size() : 0),
-                Map.copyOf(places), champion, List.copyOf(highlights), standings, paused, fastForward);
+                Map.copyOf(places), champion, List.copyOf(highlights), standings, paused, fastForward,
+                entryFee, reward, prizes(entryFee, entrants));
     }
 }

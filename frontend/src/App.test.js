@@ -92,11 +92,11 @@ it('requires fresh data after reconnecting even if a fallback poll succeeded', a
   expect(room().getAttribute('connected')).toBe('true')
 })
 
-async function createAiFromLobby(previous, accept = true, mode = ".create-mode button:last-child", format) {
+async function createAiFromLobby(previous, accept = true, mode = ".create-mode button:last-child", format, aiChips = 5000) {
   app.unmount()
   localStorage.clear()
   localStorage.setItem('poker.account', JSON.stringify({ accountId: 'account', accountToken: 'key' }))
-  const profile = { nickname: 'Alice', chips: 5000 }
+  const profile = { nickname: 'Alice', chips: 5000, aiChips }
   api.accountProfile.mockResolvedValue(profile)
   api.settings.mockResolvedValue({ totalChips: 5000, minBuyIn: 1000, maxBuyIn: 4000, defaultBuyIn: 1000 })
   api.activeAccountSeat.mockResolvedValue(previous && { table: previous, playerId: 'p', reconnectToken: 't' })
@@ -156,10 +156,10 @@ it('creates the requested AI seats directly when there is no older seat', async 
   expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({ privateTable: true, aiPlayers: 5 }))
 })
 
-it('creates a full nine-handed main event with no wallet buy-in or training tips', async () => {
+it('creates a full nine-handed main event with disclosed wallet fee and no training tips', async () => {
   await createAiFromLobby(null, true, '.tournament-choice')
   expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({
-    maxPlayers: 9, aiPlayers: 8, tournament: 'MAIN', buyIn: undefined,
+    maxPlayers: 9, aiPlayers: 8, tournament: 'MAIN', buyIn: undefined, tournamentEntryFee: 1000,
     privateTable: true, squidGame: false, aiProfile: { level: 'STANDARD', style: 'MIXED' }
   }))
   const change = watchTable.mock.calls.at(-1)[1]
@@ -173,6 +173,19 @@ it('creates a full nine-handed main event with no wallet buy-in or training tips
 it('sends nine local seats and eight local AI for the 900-player field', async () => {
   await createAiFromLobby(null, true, '.tournament-choice', 'MAIN_900')
   expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({
-    tournament:'MAIN_900', maxPlayers:9, aiPlayers:8, privateTable:true, buyIn:undefined, squidGame:false
+    tournament:'MAIN_900', maxPlayers:9, aiPlayers:8, privateTable:true, buyIn:undefined, tournamentEntryFee:1000, squidGame:false
   }))
+})
+
+it('uses separate AI balance for race affordability and fee preview', async () => {
+  await createAiFromLobby(null, true, '.tournament-choice', undefined, 999)
+  expect(root.querySelector('.race-fee').textContent).toContain('报名费 1000 AI 金币')
+  expect(root.querySelector('.race-fee').textContent).toContain('余额 999')
+  expect(root.querySelector('.create-submit').disabled).toBe(true)
+  expect(root.querySelector('.account-link').textContent).toContain('朋友 5000 · AI 999')
+  expect(api.createTable).not.toHaveBeenCalled()
+  root.querySelector('.create-mode button:first-child').click()
+  await settle()
+  expect(root.querySelector('#create-buy-in-help').textContent).toContain('朋友局金币 5000')
+  expect(root.querySelector('.create-submit').disabled).toBe(false)
 })

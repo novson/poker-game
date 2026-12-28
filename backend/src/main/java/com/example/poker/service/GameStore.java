@@ -19,10 +19,11 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import static com.example.poker.service.AccountService.StoredAccount;
+import static com.example.poker.service.AccountService.WalletEvent;
 
 /** Single-process store. Called under AccountService's monitor. Never expose snapshots as API DTOs. */
 final class GameStore {
-    private static final int SCHEMA = 1;
+    private static final int SCHEMA = 2;
     private final String url;
     private final ObjectMapper codec = new ObjectMapper().registerModule(new JavaTimeModule())
             .setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.NONE)
@@ -47,10 +48,16 @@ final class GameStore {
                             CREATE TABLE chip_ledger(
                                 seq INTEGER PRIMARY KEY, account_id TEXT NOT NULL, delta INTEGER NOT NULL,
                                 balance INTEGER NOT NULL, reason TEXT NOT NULL, table_id TEXT, hand_no INTEGER,
+                                wallet TEXT NOT NULL DEFAULT 'HUMAN',
                                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)
                             """);
+                    createWalletEvents(sql);
                     var initial = legacy.get();
                     for (var account : initial.values()) writeAccount(db, account, null, "IMPORT");
+                    sql.executeUpdate("PRAGMA user_version = " + SCHEMA);
+                } else if (version == 1) {
+                    sql.executeUpdate("ALTER TABLE chip_ledger ADD COLUMN wallet TEXT NOT NULL DEFAULT 'LEGACY'");
+                    createWalletEvents(sql);
                     sql.executeUpdate("PRAGMA user_version = " + SCHEMA);
                 } else if (version != SCHEMA) {
                     throw new IllegalStateException("不支持的数据库版本 " + version);
@@ -69,6 +76,39 @@ final class GameStore {
             }
         } catch (IOException | SQLException e) {
             throw new IllegalStateException("无法打开牌局数据库", e);
+        }
+    }
+
+    private static void createWalletEvents(java.sql.Statement sql) throws SQLException {
+        sql.executeUpdate("""
+                CREATE TABLE wallet_events(
+                    seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, account_id TEXT NOT NULL, delta INTEGER NOT NULL)
+                """);
+    }
+
+    List<WalletEvent> pendingEvents() {
+        try (var db = DriverManager.getConnection(url); var sql = db.createStatement();
+             var rows = sql.executeQuery("SELECT id,account_id,delta FROM wallet_events ORDER BY seq")) {
+            var events = new java.util.ArrayList<WalletEvent>();
+            while (rows.next()) events.add(new WalletEvent(rows.getString(1), UUID.fromString(rows.getString(2)), rows.getInt(3)));
+            return events;
+        } catch (SQLException e) {
+            throw new IllegalStateException("无法读取锦标赛金币待处理事件", e);
+        }
+    }
+
+    void clearEvents(List<WalletEvent> events) {
+        try (var db = DriverManager.getConnection(url);
+             var row = db.prepareStatement("DELETE FROM wallet_events WHERE id=?")) {
+            db.setAutoCommit(false);
+            for (var event : events) {
+                row.setString(1, event.id());
+                row.addBatch();
+            }
+            row.executeBatch();
+            db.commit();
+        } catch (SQLException e) {
+            throw new IllegalStateException("无法清理锦标赛金币事件", e);
         }
     }
 
@@ -100,14 +140,26 @@ final class GameStore {
         }
         var old = saved.get(account.id());
         int delta = account.chips() - (old == null ? 0 : old.chips());
-        if (delta != 0) ledger(db, account.id(), delta, account.chips(), table, reason);
+        if (delta != 0) ledger(db, account.id(), delta, account.chips(), table, reason, "HUMAN");
+        int ai = account.aiChips() == null ? 0 : account.aiChips();
+        int aiDelta = ai - (old == null || old.aiChips() == null ? 0 : old.aiChips());
+        if (aiDelta != 0) {
+            String aiReason = reason;
+            if (table != null && table.isTournament()) {
+                var prior = old == null || old.tournamentEvents() == null ? List.<String>of()
+                        : old.tournamentEvents().stream().map(WalletEvent::id).toList();
+                if (!prior.contains(table.id() + ":ENTRY")) aiReason = "TOURNAMENT_ENTRY";
+                else if (!prior.contains(table.id() + ":PRIZE")) aiReason = "TOURNAMENT_PRIZE";
+            } else if (old != null && old.aiChips() == null) aiReason = "MIGRATE_AI";
+            ledger(db, account.id(), aiDelta, ai, table, aiReason, "AI");
+        }
     }
 
-    private void ledger(Connection db, UUID id, int delta, int balance, PokerTable table, String reason)
+    private void ledger(Connection db, UUID id, int delta, int balance, PokerTable table, String reason, String wallet)
             throws SQLException {
         try (var row = db.prepareStatement("""
-                INSERT INTO chip_ledger(account_id,delta,balance,reason,table_id,hand_no)
-                VALUES (?,?,?,?,?,?)
+                INSERT INTO chip_ledger(account_id,delta,balance,reason,table_id,hand_no,wallet)
+                VALUES (?,?,?,?,?,?,?)
                 """)) {
             row.setString(1, id.toString());
             row.setInt(2, delta);
@@ -115,11 +167,16 @@ final class GameStore {
             row.setString(4, reason);
             row.setString(5, table == null ? null : table.id().toString());
             row.setObject(6, table == null ? null : table.handNumber());
+            row.setString(7, wallet);
             row.executeUpdate();
         }
     }
 
     void save(Map<UUID, StoredAccount> next, PokerTable table, boolean closed) {
+        save(next, table, closed, List.of());
+    }
+
+    void save(Map<UUID, StoredAccount> next, PokerTable table, boolean closed, List<WalletEvent> pending) {
         String json = null;
         try (var db = DriverManager.getConnection(url)) {
             db.setAutoCommit(false);
@@ -136,7 +193,20 @@ final class GameStore {
                             delete.setString(1, old.id().toString());
                             delete.executeUpdate();
                         }
-                        ledger(db, old.id(), -old.chips(), 0, null, "DELETE");
+                        ledger(db, old.id(), -old.chips(), 0, null, "DELETE", "HUMAN");
+                        if (old.aiChips() != null && old.aiChips() != 0)
+                            ledger(db, old.id(), -old.aiChips(), 0, null, "DELETE", "AI");
+                    }
+                }
+                if (!pending.isEmpty()) {
+                    try (var row = db.prepareStatement("INSERT OR IGNORE INTO wallet_events(id,account_id,delta) VALUES (?,?,?)")) {
+                        for (var event : pending) {
+                            row.setString(1, event.id());
+                            row.setString(2, event.accountId().toString());
+                            row.setInt(3, event.delta());
+                            row.addBatch();
+                        }
+                        row.executeBatch();
                     }
                 }
                 if (table != null) {

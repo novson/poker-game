@@ -774,7 +774,7 @@ onBeforeUnmount(() => {
     <Standings ref="standings" :table="table" :viewer="playerId" />
     <section v-if="leavePanelOpen" class="leave-panel" aria-label="离桌选项">
       <header><strong>离开牌桌</strong><button type="button" aria-label="关闭离桌选项" @click="leavePanelOpen = false">×</button></header>
-      <p v-if="tournament">退出后本场比赛结束，账号金币不变。暂离会暂停比赛，保留手牌、筹码和剩余行动时间。</p>
+      <p v-if="tournament">退出后本场比赛结束。<template v-if="tournament.entryFee > 0">已扣报名费 {{ tournament.entryFee }} AI 金币，提前退出不退，已结算奖励不受影响。</template><template v-else>本场为免费锦标赛，账号金币不变。</template>暂离会暂停比赛，保留手牌、筹码和剩余行动时间。</p>
       <p v-else>{{ betweenHands ? '结算离桌后可加入其他牌桌，筹码与战绩会保留。' : '本手结束后结算离桌，不影响本手下注和获胜资格。等待期间仍可行动。' }}</p>
       <button class="gold" :disabled="busy || !connected || me?.leaving" @click="leavePanelOpen = false; clearAutoTimer(); emit('settle-leave')">
         {{ me?.leaving ? '已预约本手结束后离桌' : tournament && betweenHands ? '退出锦标赛' : betweenHands ? '结算离桌' : '本手结束后离桌' }}
@@ -1075,7 +1075,7 @@ onBeforeUnmount(() => {
         <strong>{{ verdict }}</strong><small>比牌 ›</small>
       </button>
       <button v-if="tournament && place" class="race-result" @click="standings.open()">
-        {{ place === 1 ? '♛ 恭喜夺冠！' : '你获得第 ' + place + ' 名' }} · {{ tournament.champion ? '本场战报' : '已淘汰，可继续观赛' }} ›
+        {{ place === 1 ? '♛ 恭喜夺冠！' : '你获得第 ' + place + ' 名' }}<template v-if="tournament.entryFee > 0 && tournament.reward != null"> · 奖励 {{ tournament.reward }} AI 金币</template> · {{ tournament.champion ? '本场战报' : '已淘汰，可继续观赛' }} ›
       </button>
       <div v-if="!tournament" class="bankroll-summary">
         <span v-if="me.chipNotice" class="chip-notice">{{ me.chipNotice }}</span>

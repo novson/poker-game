@@ -88,12 +88,12 @@ it('saves the deep stack preset with round 5000/10000/20000 numbers', async () =
 
 it('keeps account balances read-only when saving account details', async () => {
   api.adminAccounts.mockResolvedValue([
-    { id: 'a', nickname: 'Ann', chips: 100, hands: 0 },
-    { id: 'b', nickname: 'Bob', chips: 200, hands: 0 }
+    { id: 'a', nickname: 'Ann', chips: 100, aiChips: 300, hands: 0 },
+    { id: 'b', nickname: 'Bob', chips: 200, aiChips: 400, hands: 0 }
   ])
   api.updateAdminAccount.mockResolvedValue({ loginCode: null })
   await openAdminPanel()
-  expect(root.textContent).toContain('100 筹码')
+  expect(root.textContent).toContain('朋友 100 · AI 300')
   expect(root.querySelector('.admin-bulk-chips')).toBeNull()
   expect(root.querySelector('.admin-account-edit input[type="number"]')).toBeNull()
   root.querySelector('.admin-account-edit button').click()

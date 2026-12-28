@@ -12,6 +12,7 @@ import { createTableRefresh, shouldApplyTable, tableExitMessage } from './servic
 import { buyInState, defaultSessionBuyIn, tableAvailability } from './services/lobby'
 import { soloWaitingSeat } from './services/rules'
 import { syncServerClock } from './services/clock'
+import { walletBalance, prizeBands } from './services/wallet'
 
 const tables = ref([])
 const tablesLoading = ref(false)
@@ -61,7 +62,11 @@ const enhancedAnimations = ref(true)
 const squidGame = ref(true)
 const squidMarkerCount = ref(6)
 const squidPenaltyBigBlinds = ref(2)
-const availableBalance = computed(() => accountProfile.value?.chips ?? tableSettings.value.totalChips)
+const availableBalance = computed(() => walletBalance(accountProfile.value, privateTable.value, tableSettings.value.totalChips))
+const walletLabel = computed(() => privateTable.value ? 'AI 金币' : '朋友局金币')
+const entryFee = computed(() => tableSettings.value.defaultBuyIn)
+const racePrizes = computed(() => prizeBands(entryFee.value, largeEvent.value ? 900 : maxPlayers.value))
+const raceAffordable = computed(() => availableBalance.value >= entryFee.value)
 const createBuyIn = computed(() => buyInState(tableSettings.value, buyIn.value, availableBalance.value))
 const entryBlocked = computed(() => busy.value || initializing.value || !settingsReady.value)
 function joinBuyIn(item) {
@@ -124,6 +129,7 @@ watch(aiPlayers, count => {
 watch(maxPlayers, value => { aiPlayers.value = value - 1 })
 watch(privateTable, enabled => {
   if (enabled) aiPlayers.value = maxPlayers.value - 1
+  buyIn.value = defaultSessionBuyIn(tableSettings.value, availableBalance.value)
 })
 
 function loadTables() {
@@ -389,6 +395,7 @@ async function prepareAiSeat(account, count) {
 async function createTable() {
   if (entryBlocked.value || seatPending.value) return
   if (!nickname.value.trim() || !tableName.value.trim()) return
+  if (racing.value && !raceAffordable.value) { error.value = 'AI 金币不足，无法支付锦标赛报名费'; return }
   if (!racing.value && !createBuyIn.value.valid) { error.value = createBuyIn.value.message; return }
   const options = {
     tableName: tableName.value,
@@ -399,6 +406,7 @@ async function createTable() {
     aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
     aiPlayers: racing.value ? maxPlayers.value - 1 : privateTable.value ? aiPlayers.value : 0,
     tournament: racing.value ? format.value : undefined,
+    tournamentEntryFee: racing.value ? entryFee.value : undefined,
     buyIn: racing.value ? undefined : Number(buyIn.value),
     enhancedAnimations: enhancedAnimations.value,
     squidGame: !racing.value && squidGame.value,
@@ -491,7 +499,7 @@ function applyTable(latest) {
   table.value = latest
   tableSynced.value = true
   loadAdvice()
-  if (changed && latest.phase === 'SHOWDOWN' && !latest.tournament) loadAccountProfile(true)
+  if (changed && latest.phase === 'SHOWDOWN' && (!latest.tournament || latest.tournament.reward != null)) loadAccountProfile(true)
 }
 
 async function updateTable(task, allowWhileBusy = false) {
@@ -847,7 +855,7 @@ onBeforeUnmount(() => {
         <a class="lobby-link" href="#open-tables">公开牌桌</a>
         <button class="account-link" type="button" @click="accountOpen = true">
           <span>{{ accountProfile?.nickname || '我的账号' }}</span>
-          <small v-if="accountProfile">{{ accountProfile.chips }} 筹码</small>
+          <small v-if="accountProfile">朋友 {{ accountProfile.chips }} · AI {{ walletBalance(accountProfile, true, tableSettings.totalChips) }}</small>
         </button>
         <button class="admin-link" type="button" @click="openAdmin">管理</button>
       </div>
@@ -908,9 +916,13 @@ onBeforeUnmount(() => {
           <span>{{ format !== 'TURBO' ? '300 BB · 每 8 手升盲' : '100 BB · 每 4 手升盲' }}</span>
           <small>{{ format !== 'TURBO' ? '参考 WSOP 主赛起始结构 · 100/200' : '快节奏单桌赛 · 15/30' }} · 大盲另付 1 BB 前注</small>
           <small v-if="largeEvent" class="field-intro">100 桌同步比赛 · 弃牌快进 · 九人决赛桌恢复正常节奏</small>
-          <small>自动存档 · 输光淘汰 · 不补码 · 无策略提示 · 不消耗账号金币</small>
+          <small>自动存档 · 输光淘汰 · 不补码 · 无策略提示</small>
+          <strong class="race-fee" :class="{ invalid: !raceAffordable }">报名费 {{ entryFee }} AI 金币 · 余额 {{ availableBalance }}</strong>
+          <small>名次奖励返入 AI 金币，比赛筹码独立；提前退出不退报名费。</small>
+          <small class="race-prizes">奖励：<span v-for="band in racePrizes" :key="band.first">第 {{ band.first }}<template v-if="band.last !== band.first">–{{ band.last }}</template> 名 {{ band.reward }}<br /></span></small>
         </section>
-        <p v-else id="create-buy-in-help" class="buy-in-help" :class="{ invalid: !createBuyIn.valid }">{{ createBuyIn.message || `本场比赛带入 ${createBuyIn.minimum}–${createBuyIn.maximum} · 账号金币 ${availableBalance}` }}</p>
+        <p v-else id="create-buy-in-help" class="buy-in-help" :class="{ invalid: !createBuyIn.valid }">{{ createBuyIn.message || `本场比赛带入 ${createBuyIn.minimum}–${createBuyIn.maximum} · ${walletLabel} ${availableBalance}` }}</p>
+        <p v-if="privateTable && accountProfile && accountProfile.aiChips == null" class="lobby-error" role="alert">AI 金币尚未同步，请刷新后再入座。</p>
         <div v-if="!settingsReady && !settingsLoading && !initializing" class="lobby-error" role="alert">金额规则加载失败，重试后即可入座。<button type="button" @click="loadSettings">重试</button></div>
         <p v-if="!privateTable && !racing" class="buy-in-help"><template v-if="squidGame">先赔付鱿鱼罚金，</template>桌上归零后自动补到 {{ tableSettings.minBuyIn }}。先用比赛备用，差额从钱包追加。</p>
         <div class="table-options">
@@ -943,10 +955,10 @@ onBeforeUnmount(() => {
               <label>罚金（每个 BB）<input v-model.number="squidPenaltyBigBlinds" type="number" min="1" max="100" step="1" required /></label>
               <p>主池份额唯一最高者拿 1 个标记，跑两次时合并计算。标记发完后没有标记的人当鱿鱼，赔付给每个有标记的玩家各 {{ squidPenaltyBigBlinds }} 个 BB（AI 座位同样参与）。</p>
             </div>
-            <p v-if="!racing">比赛带入从账号金币里锁定，预约补码时若备用不足，会从钱包追加差额。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前账号金币 {{ availableBalance }}。</p>
+            <p v-if="!racing">比赛带入从账号金币里锁定，预约补码时若备用不足，会从钱包追加差额。上桌带入 {{ tableSettings.minBuyIn }}–{{ tableSettings.maxBuyIn }}，当前{{ walletLabel }} {{ availableBalance }}。</p>
           </div>
         </details>
-        <button class="gold wide create-submit" :disabled="entryBlocked || (!racing && !createBuyIn.valid)"><span>{{ seatPending ? '正在入座…' : initializing || settingsLoading ? '正在准备…' : largeEvent ? '参加 900 人主赛 · 100 桌开赛' : racing ? `参加 ${maxPlayers} 人锦标赛 · 对阵 ${maxPlayers - 1} 位 AI` : privateTable ? `创建 AI 私人桌 · ${aiPlayers} 位 AI` : '创建朋友牌桌' }}</span><b aria-hidden="true">→</b></button>
+        <button class="gold wide create-submit" :disabled="entryBlocked || (racing ? !raceAffordable : !createBuyIn.valid)"><span>{{ seatPending ? '正在入座…' : initializing || settingsLoading ? '正在准备…' : largeEvent ? '参加 900 人主赛 · 100 桌开赛' : racing ? `参加 ${maxPlayers} 人锦标赛 · 对阵 ${maxPlayers - 1} 位 AI` : privateTable ? `创建 AI 私人桌 · ${aiPlayers} 位 AI` : '创建朋友牌桌' }}</span><b aria-hidden="true">→</b></button>
       </form>
     </section>
 
@@ -1008,7 +1020,7 @@ onBeforeUnmount(() => {
           <article v-for="item in adminAccounts" :key="item.id">
             <div class="admin-account-head">
               <strong>{{ item.nickname }}</strong>
-              <small>{{ item.chips }} 筹码 · {{ item.hands }} 手 · 最近 {{ formatAdminDate(item.lastSeenAt) }}</small>
+              <small>朋友 {{ item.chips }} · AI {{ item.aiChips ?? "—" }} · {{ item.hands }} 手 · 最近 {{ formatAdminDate(item.lastSeenAt) }}</small>
             </div>
             <div v-if="accountEdits[item.id]" class="admin-account-edit">
               <input v-model="accountEdits[item.id].nickname" maxlength="16" placeholder="昵称" />
@@ -1047,7 +1059,9 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="account-summary">
           <div><span class="account-avatar">{{ accountProfile.nickname.slice(0, 1).toUpperCase() }}</span><span><strong>{{ accountProfile.nickname }}</strong><small>无密码账号 · 本机身份已保存</small></span></div>
-          <span class="account-bankroll"><small>账号金币</small><strong>{{ accountProfile.chips }}</strong><button type="button" @click="switchAccount">切换账号</button></span>
+          <span class="account-bankroll"><small>朋友局金币</small><strong>{{ accountProfile.chips }}</strong>
+            <small>AI 金币（私人局 / 锦标赛）</small><strong>{{ walletBalance(accountProfile, true, tableSettings.totalChips) }}</strong>
+            <button type="button" @click="switchAccount">切换账号</button></span>
         </div>
         <section class="account-login-code">
           <div><strong>跨设备登录</strong><small>在手机或其他电脑选择“已有账号登录”，输入昵称和此登录码。</small></div>

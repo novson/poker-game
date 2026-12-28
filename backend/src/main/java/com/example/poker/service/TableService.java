@@ -191,6 +191,16 @@ public class TableService {
                                          Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
                                          AiProfile profile, boolean enhancedAnimations, Tournament.Format format,
                                          boolean autoClose, boolean runTwice) {
+        return create(tableName, nickname, accountId, accountToken, maxPlayers, privateTable, aiPlayers, buyIn,
+                squidGame, squidMarkerCount, squidPenaltyBigBlinds, profile, enhancedAnimations, format,
+                autoClose, runTwice, null);
+    }
+
+    public TableViews.SessionView create(String tableName, String nickname, UUID accountId, UUID accountToken,
+                                         Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
+                                         Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
+                                         AiProfile profile, boolean enhancedAnimations, Tournament.Format format,
+                                         boolean autoClose, boolean runTwice, Integer expectedEntryFee) {
         int seats = maxPlayers == null ? (format == null ? 6 : 9) : maxPlayers;
         if (format == Tournament.Format.MAIN_900 && seats != 9)
             throw new IllegalArgumentException("900 人主赛使用九人桌");
@@ -214,6 +224,8 @@ public class TableService {
         }
 
         PokerSettings.Values values = settings.values();
+        if (format != null && expectedEntryFee != null && expectedEntryFee != values.defaultBuyIn())
+            throw new IllegalArgumentException("锦标赛报名费已变更，请刷新后重新确认");
         PokerTable table = format == null ? new PokerTable(UUID.randomUUID(), tableName.trim(), seats,
                 values.totalChips(), values.minBuyIn(), values.defaultBuyIn(), values.maxBuyIn(),
                 values.smallBlind(), values.bigBlind(), isPrivate, squid, markerCount, penaltyBlinds)
@@ -224,7 +236,7 @@ public class TableService {
         table.configureAutoClose(autoClose);
         table.configureRunTwice(runTwice);
         if (isPrivate) table.configureAi(profile);
-        PlayerState player = seat(table, nickname, accountId, accountToken, format == null ? buyIn : Integer.valueOf(format.stack));
+        PlayerState player = seat(table, nickname, accountId, accountToken, format == null ? buyIn : Integer.valueOf(format.stack), values.defaultBuyIn());
         try {
             for (int index = 0; index < aiCount; index++) table.joinAi(AI_NAMES.get(index));
         } catch (RuntimeException error) {
@@ -251,7 +263,7 @@ public class TableService {
         return withTable(tableId, table -> {
             if (table.privateTable()) throw new IllegalArgumentException("私人牌桌不能从大厅加入");
             if (table.autoCloseDue(Instant.now())) throw new IllegalStateException("牌桌已到期，正在等待本手结束");
-            PlayerState player = seat(table, nickname, accountId, accountToken, buyIn);
+            PlayerState player = seat(table, nickname, accountId, accountToken, buyIn, 0);
             publish(tableId);
             return session(table, player);
         });
@@ -543,7 +555,7 @@ public class TableService {
         table.settleChipPlans();
         var updates = seatUpdates(table);
         // Legacy JSON has no table checkpoint. Keep the seats intact if writing it fails.
-        if (!accounts.durableTables(table)) accounts.saveSeats(updates);
+        if (!accounts.durableTables(table)) accounts.saveSeats(updates, table, false);
         var departed = table.removeLeavingPlayers();
         boolean closed = table.players().stream().noneMatch(player -> !player.ai());
         if (!closed) table.advanceVersion();
@@ -619,7 +631,7 @@ public class TableService {
                         table.privateTable() ? "AI" : "HUMAN", table.handResult(player.id()),
                         table.handNet(player), player.goldChips());
             }
-            updates.add(new AccountService.SeatUpdate(player.accountId(), player.goldChips(), hand));
+            updates.add(new AccountService.SeatUpdate(player.accountId(), player.goldChips(), hand, table.privateTable()));
         }
         return updates;
     }
@@ -641,14 +653,21 @@ public class TableService {
         }
     }
 
-    private PlayerState seat(PokerTable table, String nickname, UUID accountId, UUID token, Integer buyIn) {
+    private PlayerState seat(PokerTable table, String nickname, UUID accountId, UUID token, Integer buyIn, int tournamentFee) {
         if (accountId == null || token == null) return table.join(nickname.trim(), buyIn);
         if (accountTables.putIfAbsent(accountId, table.id()) != null)
             throw new IllegalStateException("账号已有保留座位，请先继续原牌局");
         try {
             // Read the balance after claiming the seat, never reuse a pre-departure balance.
             var identity = accounts.identity(accountId, token);
-            return table.join(accountId, identity.nickname(), buyIn, table.isTournament() ? table.totalChips() : identity.chips());
+            if (table.isTournament()) {
+                int fee = tournamentFee;
+                if (identity.aiChips() < fee) throw new IllegalArgumentException("AI 金币不足，无法支付锦标赛报名费");
+                var player = table.join(accountId, identity.nickname(), buyIn, table.totalChips());
+                table.configureTournamentWallet(accountId, player.id(), fee);
+                return player;
+            }
+            return table.join(accountId, identity.nickname(), buyIn, table.privateTable() ? identity.aiChips() : identity.chips());
         } catch (RuntimeException error) {
             accountTables.remove(accountId, table.id());
             throw error;
