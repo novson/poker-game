@@ -124,7 +124,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
   手动补码只能使用备用，回收金额必须等于桌上超过 maxBuyIn 的部分。
 - 局中可预约本手结算后调整筹码，手数必须一致，后一次预约替换前一次。牌桌「预约筹码」面板只给两个预设按钮：
   「预约到 minBuyIn」（`TOP_UP`，只补不回收）和「预约到 maxBuyIn」（`ADJUST`，低于目标补、高于目标回收差额到目标）。
-  再点一次已预约的按钮 = 取消预约（`CANCEL`）。
+  再点一次已预约的按钮 = 取消预约（`CANCEL`）。朋友局本手结果保留期间才到达的两档预设按结算后筹码立即处理，禁止跨手。
   结算时先处理离桌赔付，再执行一次预约。朋友局实际参赛者桌上归零时自动补至 minBuyIn。
   预约补码与归零补码优先用备用，不足部分从钱包追加并计入累计带入。余额不足时不做部分划转。
 - **追加带入** `PokerTable.rebuy(playerId, amount)`：局间从钱包再拿一笔进比赛备用，`totalBuyIn += amount`。
@@ -691,7 +691,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
   时间判断必须传每 200ms 刷新的 `actionNow`，否则窗口过了按钮不会自己恢复。
 - **`actionClock`** 服务端 25s 倒计时；前端 200ms 轮询 `actionNow`；≤5s 进入 `urgent` 触发滴答音与震动。超时后服务端自动 CHECK/FOLD，客户端会收到新版本。
 - **跨设备登录**：登录码可为 4 位数字或 12 位字母数字，12 位展示为 `XXXX-XXXX-XXXX`（仅展示用），存储时去横杠大写。复制按钮使用 `navigator.clipboard.writeText`，失败需 toast 提示。
-- **开始下一局的补码确认**：`PokerRoom.startHand()` 先算 `topUpWaitPrompt(table)`（内部用 `playersNeedingTopUp`），有人桌上筹码为 0 且备用筹码够 `minBuyIn` 就弹 `window.confirm`：确定 → 立即开始，取消 → 本次不开局，留时间等 TA 补码。AI 座位（自己会补码）、已预约离桌、备用筹码不够最低买入的人都不算。判定必须留在 `services/rules.js` 里以便单测，不要写进组件。
+- 朋友局只要有未离桌的真人桌上筹码为零，前端 `canStart` 与服务端 `PokerTable.start` 都阻止手动和自动开局，等待补码或离桌。私人桌沿用补码确认规则。
 - **STOMP 重连**：`socket.js` 内部 `reconnectDelay=2000`，`onStompError`/`onWebSocketClose` 会把 `connected` 置 false，UI 显示"正在重连"。
 
 ### 5.1 一次状态变更的完整链路

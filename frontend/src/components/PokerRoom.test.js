@@ -157,28 +157,19 @@ describe('starting the next hand', () => {
     expect(window.confirm).not.toHaveBeenCalled()
   })
 
-  it('asks for confirmation when a human player ran out of table chips', async () => {
-    mountRoom(tableWith([
-      seat('me', 'Alice', 2000),
-      seat('bob', 'Bob', 1500),
+  it('blocks manual start while a friend has no chips, without a bypass prompt', async () => {
+    const table = reactive(tableWith([
+      seat('me', 'Alice', 2000), seat('bob', 'Bob', 1500),
       seat('carl', 'Carl', 0, { reserveChips: 5000 })
     ]))
+    mountRoom(table)
+    expect(root.querySelector('.start-button')).toBeNull()
+    expect(root.textContent).toContain('Carl 补码或离桌')
+    expect(window.confirm).not.toHaveBeenCalled()
+    table.players[2].chips = 1000
+    await nextTick()
     await clickStart()
-    expect(window.confirm).toHaveBeenCalledTimes(1)
-    expect(window.confirm.mock.calls[0][0]).toContain('Carl')
     expect(started).toHaveLength(1)
-  })
-
-  it('does not start when the confirmation is dismissed', async () => {
-    window.confirm = vi.fn(() => false)
-    mountRoom(tableWith([
-      seat('me', 'Alice', 2000),
-      seat('bob', 'Bob', 1500),
-      seat('carl', 'Carl', 0, { reserveChips: 5000 })
-    ]))
-    await clickStart()
-    expect(window.confirm).toHaveBeenCalledTimes(1)
-    expect(started).toHaveLength(0)
   })
 
   it('accepts round chip amounts instead of blind-stepped ones', async () => {

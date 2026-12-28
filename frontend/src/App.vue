@@ -629,7 +629,10 @@ async function leave() {
 }
 
 async function planChips(plan) {
+  const tableId = table.value?.id
   await updateTable((id, viewer, token) => api.planChips(id, viewer, token, plan))
+  if (table.value?.id === tableId && table.value?.handNumber === plan.handNumber && table.value.phase === 'SHOWDOWN')
+    finish()
 }
 
 async function adjustChips(type, amount) {

@@ -143,6 +143,43 @@ class PokerTableChipsTest {
         assertThatThrownBy(() -> table.rebuy(bob.id(), 1_000)).hasMessageContaining("两局之间");
     }
 
+    @Test
+    void zeroStackStopsTheEntireFriendTableUntilFundedOrGone() {
+        var table = new PokerTable(UUID.randomUUID(), "Friends", 3, 50000, 1000, 1000, 2000, 25, 50, false);
+        var host = table.join("Host");
+        var guest = table.join("Guest");
+        var out = table.join("Out");
+        out.transferChips(1000);
+        assertThatThrownBy(() -> table.start(host.id())).hasMessageContaining("补码或离桌");
+        assertThat(table.handNumber()).isZero();
+        assertThat(guest.chips()).isEqualTo(1000);
+        table.topUp(out.id(), 1000);
+        table.start(host.id());
+        assertThat(table.handNumber()).isOne();
+    }
+
+    @Test
+    void lowerPresetNeverTakesAwayWinningsAndLateRequestsExpire() {
+        var clock = java.time.Clock.fixed(java.time.Instant.EPOCH, java.time.ZoneOffset.UTC);
+        var table = new PokerTable(UUID.randomUUID(), "Friends", 2, 50000, 1000, 1000, 2000, 25, 50,
+                false, 0, 0, Deck::new, clock);
+        var a = table.join("A");
+        var b = table.join("B");
+        table.start(a.id());
+        table.planChips(b.id(), 1, PlayerState.PlanAction.TOP_UP, 1000);
+        table.act(a.id(), ActionType.FOLD, null);
+        table.settleChipPlans();
+        assertThat(b.chips()).isEqualTo(1025);
+        table.planChips(a.id(), 1, PlayerState.PlanAction.ADJUST, 2000);
+        assertThat(a.chips()).isEqualTo(2000);
+        assertThat(a.chipPlan()).isNull();
+        assertThat(table.handNet(a)).isEqualTo(-25);
+        table.start(a.id());
+        assertThatThrownBy(() -> table.planChips(a.id(), 1, PlayerState.PlanAction.ADJUST, 2000))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(a.chipPlan()).isNull();
+    }
+
     private PokerTable moneyTable() {
         return new PokerTable(UUID.randomUUID(), "资金测试", 6,
                 10_000, 1_000, 2_000, 4_000, 10, 20, false);

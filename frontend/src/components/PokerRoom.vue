@@ -232,7 +232,7 @@ function submitPlan(action, target = null) {
   emit('plan-chips', { action: next, target: next === 'CANCEL' ? null : target, handNumber: props.table.handNumber })
   planOpen.value = false
 }
-watch(() => [props.table.handNumber, betweenHands.value], () => { planOpen.value = false })
+watch([() => props.table.handNumber, betweenHands], () => { planOpen.value = false })
 // 追加带入：钱包里还有金币、且填的金额在 (0, 钱包] 之间
 const walletChips = computed(() => Number(me.value?.walletChips) || 0)
 // 比赛筹码真的不够继续了才需要动钱包（桌上不够最低带入、备用也补不回来）
@@ -277,7 +277,7 @@ const autoStartSeconds = computed(() => {
 const nextHandCountdown = computed(() => publicAutoDeadline.value
   ? (publicAutoCancelled.value ? 0 : publicAutoSeconds.value)
   : autoCountdown.value)
-const publicCountdownVisible = computed(() => Boolean(publicAutoDeadline.value)
+const publicCountdownVisible = computed(() => canStart.value && Boolean(publicAutoDeadline.value)
   && !publicAutoCancelled.value && publicAutoSeconds.value > 0)
 // 私人桌的筹码/超时限制不参与公开桌计时，否则 5 秒保留期结束会重启倒计时
 const autoTimerEligible = computed(() => props.table.privateTable ? autoNextEligible.value : true)
@@ -487,7 +487,7 @@ watch([betweenHands, () => me.value?.chips], ([between, chips]) => {
   // 罚金赔付把筹码打到最低带入以下时不要自动弹补码菜单：
   // 那是应缴的罚款，不是「没钱继续」，弹出来既突兀又会打断赔付结算画面。
   else if (shouldAutoOpenTopUp(props.table, me.value)) {
-    chipManagerOpen.value = !comparisons.value.length || squidPending.value
+    chipManagerOpen.value = chips === 0 || !comparisons.value.length || squidPending.value
   }
 })
 watch(settlement, value => { if (value) settlementDismissed.value = false })
@@ -519,7 +519,7 @@ function confirmAllIn() {
 }
 
 function startHand() {
-  if (props.busy || !props.connected) return
+  if (!canStart.value || props.busy || !props.connected) return
   clearAutoTimer()
   autoStartEmitted.value = true
   // 有人桌上没筹码时先确认一次：确定立即开始，取消则留时间等 TA 补码
@@ -741,7 +741,7 @@ onBeforeUnmount(() => {
       <div class="room-tools">
         <button v-if="!betweenHands && !tournament && me && !me.leaving" type="button"
           class="chip-manager-toggle plan-toggle" :aria-expanded="planOpen" @click="togglePlan">
-          {{ me.chipPlan ? '已预约' : '预约筹码' }}
+          {{ me.chipPlan ? '已约 ' + me.chipPlan.target : '预约筹码' }}
         </button>
         <button v-if="tournament && !tournament.champion" class="form-open pause-open" type="button"
           :disabled="busy || !connected || me?.leaving" @click="emit('pause', !tournament.paused)"
@@ -759,7 +759,7 @@ onBeforeUnmount(() => {
     </header>
 
     <section v-if="planOpen && !betweenHands && !tournament && me && !me.leaving" class="leave-panel chip-plan" aria-label="预约筹码">
-      <header><strong>本手结束后调整</strong><button type="button" aria-label="关闭预约" @click="planOpen = false">×</button></header>
+
       <button class="gold" :class="{ active: planMatches('TOP_UP', table.minBuyIn) }"
         :aria-pressed="planMatches('TOP_UP', table.minBuyIn)" :disabled="busy || !connected"
         @click="submitPlan('TOP_UP', table.minBuyIn)">
@@ -1129,6 +1129,9 @@ onBeforeUnmount(() => {
         <small v-else-if="tournament?.fastForward && !betweenHands">其他桌同步结算中</small>
         <small v-else-if="thinkingAi" class="thinking-status" role="status">{{ thinkingAi.nickname }} 正在思考…</small>
         <small v-else-if="waitingForNextHand">你已入座，本手旁观，下一局开始参与</small>
+        <small v-else-if="betweenHands && !table.privateTable && !squidPending && topUpWaiting.length" class="hand-hold">
+          等待 {{ topUpWaiting.join('、') }} 补码或离桌
+        </small>
         <small v-else-if="holdSeconds && publicCountdownVisible" class="hand-hold">{{ nextHandCountdown }} 秒后自动开始下一局</small>
         <small v-else-if="tournament?.field?.finalTable && holdSeconds" class="hand-hold">决赛桌 · 已恢复正常节奏</small>
         <small v-else-if="holdSeconds" class="hand-hold">本手结果保留中 · {{ holdSeconds }} 秒后可开始下一局</small>

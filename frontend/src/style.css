@@ -1121,7 +1121,8 @@ input[aria-invalid="true"] { border-color: #b97164; }
 .control-panel .choose-ai { flex: none; min-height: 44px; padding: 8px 12px; font-size: 13px; }
 
 .room-tools .plan-toggle { white-space:nowrap; min-height:34px; margin:0; }
-.leave-panel.chip-plan { left:auto; right:12px; max-height:calc(100dvh - 86px); overflow:auto; }
+.leave-panel.chip-plan { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; width:min(324px,calc(100vw - 24px)); left:auto; right:12px; max-height:calc(100dvh - 86px); overflow:auto; }
+.chip-plan > button { min-height:44px; white-space:nowrap; padding:6px; }
 .chip-plan button[aria-pressed="true"] { outline:2px solid var(--gold-1); outline-offset:1px; }
 .chip-notice { color:var(--gold-1); }
 @media (max-width:600px) {

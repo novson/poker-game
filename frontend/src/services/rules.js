@@ -11,6 +11,7 @@ export function soloWaitingSeat(table, playerId) {
 
 export function canStart(table) {
   if (table.tournament?.paused || table.tournament?.champion || squidPenaltyPending(table)) return false
+  if (!table.privateTable && playersNeedingTopUp(table).length) return false
   if (table.tournament?.field) return ['WAITING', 'SHOWDOWN'].includes(table.phase) && table.tournament.alive > 1
   return ['WAITING', 'SHOWDOWN'].includes(table.phase) && table.players.filter(player =>
     !player.leaving && ((player.chips || 0) > 0 || (player.ai
@@ -82,14 +83,14 @@ export function quickRaiseTo(table, player, fraction) {
 }
 
 /**
- * 桌上筹码为 0、且手里还有备用筹码可以补码的真人玩家。
- * AI 会自己补码、已预约离桌的人不算，备用筹码不足最低买入的等了也补不进来。
+ * 朋友桌所有零筹码真人必须先补码或离桌。
+ * 私人桌保留原有的备用筹码提示。
  */
 export function playersNeedingTopUp(table) {
   if (!table?.players || table.tournament) return []
   const minimumStack = Number(table.minBuyIn) || 0
   return table.players.filter(player => !player.ai && !player.leaving
-    && (player.chips || 0) <= 0 && (player.reserveChips || 0) >= minimumStack)
+    && player.chips <= 0 && (!table.privateTable || (player.reserveChips || 0) >= minimumStack))
 }
 
 /**
@@ -144,7 +145,7 @@ export function shouldAutoOpenTopUp(table, player) {
  */
 export function topUpWaitPrompt(table) {
   const waiting = playersNeedingTopUp(table)
-  if (!waiting.length) return null
+  if (!table.privateTable || !waiting.length) return null
   const names = waiting.map(player => player.nickname || '未知玩家').join('、')
   return `${names} 桌上已经没有筹码，是否仍要开始下一局？\n\n` +
     '点“确定”立即开始（TA 补码后才能参与下一局），点“取消”等 TA 补码。'

@@ -729,8 +729,19 @@ public final class PokerTable {
     public synchronized void planChips(UUID playerId, long hand, PlayerState.PlanAction action, Integer target) {
         requireCashTable();
         PlayerState p = requirePlayer(playerId);
-        if (hand != handNumber || phase == GamePhase.WAITING || phase == GamePhase.SHOWDOWN || p.leaving())
+        if (hand != handNumber || phase == GamePhase.WAITING || p.leaving())
             throw new IllegalStateException("只能预约当前进行中的一手");
+        // A preset submitted during the river reveal may arrive just after payout.
+        // Apply only this seat's request, never rerun the table settlement.
+        if (phase == GamePhase.SHOWDOWN) {
+            boolean preset = (action == PlayerState.PlanAction.TOP_UP && Integer.valueOf(minBuyIn).equals(target))
+                    || (action == PlayerState.PlanAction.ADJUST && Integer.valueOf(maxBuyIn).equals(target));
+            if (privateTable || !preset || clock.millis() >= showdownHoldUntil || !participatedInHand(playerId))
+                throw new IllegalStateException("本手已结算，请使用局间筹码管理");
+            if (squidDebt(playerId) > 0) throw new IllegalStateException("请先结清鱿鱼罚金");
+            applyPlan(p, new PlayerState.ChipPlan(action, target));
+            return;
+        }
         switch (action) {
             case CANCEL -> p.plan(null);
             case CASH_OUT -> p.plan(new PlayerState.ChipPlan(action, maxBuyIn));
@@ -754,25 +765,7 @@ public final class PokerTable {
                 p.reportChips("鱿鱼罚金还欠 " + squidDebt(p.id()) + "，暂停补码");
                 continue;
             }
-            if (plan != null && plan.action() == PlayerState.PlanAction.CASH_OUT) {
-                int excess = p.chips() - maxBuyIn;
-                if (excess > 0) p.cashOut(excess);
-                p.reportChips(excess > 0 ? "已回收 " + excess + " 至备用" : "未超过上限，无需回收");
-            } else if (plan != null && plan.action() == PlayerState.PlanAction.ADJUST) {
-                int target = plan.target();
-                if (p.chips() > target) {
-                    int excess = p.chips() - target;
-                    p.cashOut(excess);
-                    p.reportChips("已回收 " + excess + " 至备用");
-                } else if (p.chips() < target) {
-                    if (!fundStack(p, target)) p.reportChips("余额不足，未补到预约目标");
-                } else {
-                    p.reportChips("已达到目标，无需调整");
-                }
-            } else if (plan != null) {
-                if (p.chips() >= plan.target()) p.reportChips("已达到目标，无需补码");
-                else if (!fundStack(p, plan.target())) p.reportChips("余额不足，未补到预约目标");
-            }
+            if (plan != null) applyPlan(p, plan);
             if (!privateTable && p.chips() == 0 && p.holeCards().size() == 2) {
                 if (p.goldChips() < minBuyIn) {
                     p.reportChips("剩余 " + p.goldChips() + "，不足最低带入 " + minBuyIn);
@@ -780,6 +773,19 @@ public final class PokerTable {
                     fundStack(p, minBuyIn);
                 }
             }
+        }
+    }
+
+    private void applyPlan(PlayerState p, PlayerState.ChipPlan plan) {
+        int target = plan.target();
+        if (p.chips() > target && plan.action() != PlayerState.PlanAction.TOP_UP) {
+            int excess = p.chips() - target;
+            p.cashOut(excess);
+            p.reportChips("已回收 " + excess + " 至备用");
+        } else if (p.chips() < target && plan.action() != PlayerState.PlanAction.CASH_OUT) {
+            if (!fundStack(p, target)) p.reportChips("余额不足，未补到 " + target);
+        } else {
+            p.reportChips("无需调整，桌上 " + p.chips());
         }
     }
 
@@ -800,6 +806,8 @@ public final class PokerTable {
             throw new IllegalStateException("牌局已经开始");
         // 鱿鱼赔付没结清就不允许开下一局，必须先让鱿鱼补码并赔付
         ensureNoPendingSquidPenalty();
+        if (!privateTable && players.stream().anyMatch(p -> !p.leaving() && !p.ai() && p.chips() <= 0))
+            throw new IllegalStateException("有玩家桌上筹码为零，请先补码或离桌");
         // 上一轮鱿鱼游戏已经判定完 → 开新一轮：清空标记、恢复标记池、轮次 +1
         if (squidGame && squidRoundResolved) resetSquidRound();
         // 新一局开始：上一轮的鱿鱼名单作废（新一轮重新发标记）

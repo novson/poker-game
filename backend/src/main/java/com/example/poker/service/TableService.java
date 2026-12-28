@@ -424,7 +424,8 @@ public class TableService {
         return withTable(tableId, table -> {
             table.authenticate(playerId, token);
             table.planChips(playerId, hand, action, target);
-            publish(tableId);
+            if (table.phase() == GamePhase.SHOWDOWN) finishUpdate(table);
+            else publish(tableId);
             return tableView(table, playerId);
         });
     }

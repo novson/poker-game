@@ -62,8 +62,18 @@ describe('poker action rules', () => {
       players: [{ chips: 100 }, { chips: 0, ai: true, reserveChips: 1000 }] })).toBe(true)
   })
 
+  it('blocks a friend table with any zero stack, regardless of reserve', () => {
+    for (const reserveChips of [0, 5000]) {
+      const t = { phase:'SHOWDOWN', privateTable:false, minBuyIn:1000,
+        players:[{ chips:1200 }, { chips:400 }, { chips:0, reserveChips }] }
+      expect(canStart(t)).toBe(false)
+      t.players[2].chips = 1000
+      expect(canStart(t)).toBe(true)
+    }
+  })
+
   it('spots human players who are out of table chips but can still top up', () => {
-    const base = { phase: 'SHOWDOWN', minBuyIn: 1000, players: [
+    const base = { privateTable:true, phase: 'SHOWDOWN', minBuyIn: 1000, players: [
       { id: 'me', nickname: 'Alice', chips: 2000, reserveChips: 0 },
       { id: 'bob', nickname: 'Bob', chips: 1500, reserveChips: 0 }
     ] }
@@ -89,7 +99,7 @@ describe('poker action rules', () => {
   })
 
   it('builds the confirm copy for players who still need to top up', () => {
-    const table = { phase: 'SHOWDOWN', minBuyIn: 1000, players: [
+    const table = { privateTable:true, phase: 'SHOWDOWN', minBuyIn: 1000, players: [
       { id: 'me', nickname: 'Alice', chips: 2000 },
       { id: 'carl', nickname: 'Carl', chips: 0, reserveChips: 5000 },
       { id: 'dora', nickname: 'Dora', chips: 0, reserveChips: 3000 }

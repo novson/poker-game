@@ -230,3 +230,15 @@ it.each(['WAITING', 'SHOWDOWN'])('keeps %s cancelled across busy changes and rel
   await nextTick()
   expect(start).toHaveBeenLastCalledWith(false, 5)
 })
+
+it('keeps both start paths blocked after the countdown expires with a broke friend', async () => {
+  vi.useFakeTimers()
+  const table = reactive(tableWith({ isOwner:true, showdownHoldUntil:Date.now() + 5000 }))
+  table.players.push(seat('carl', 'Carl', 0))
+  mountRoom(table)
+  expect(root.textContent).toContain('Carl 补码或离桌')
+  expect(root.textContent).not.toContain('秒后自动开始')
+  await vi.advanceTimersByTimeAsync(12000)
+  expect(startCalls).toBe(0)
+  expect(root.querySelector('.start-button')).toBeNull()
+})

@@ -29,6 +29,24 @@ class SqliteRecoveryTest {
     }
 
     @Test
+    void savesScheduledAndLatePresetsWithoutChangingTheHandResult() {
+        var service = tables(open());
+        var host = service.create("Friends", "Alice", 2, false, 0);
+        var id = host.table().id();
+        var guest = service.join(id, "Bob");
+        service.start(id, host.playerId(), host.reconnectToken());
+        var adjust = com.example.poker.domain.PlayerState.PlanAction.ADJUST;
+        service.planChips(id, host.playerId(), host.reconnectToken(), 1, adjust, 4000);
+        var restored = tables(open());
+        var end = restored.act(id, host.playerId(), host.reconnectToken(), ActionType.FOLD, null);
+        assertThat(end.players().get(0).chips()).isEqualTo(4000);
+        restored.planChips(id, guest.playerId(), guest.reconnectToken(), 1, adjust, 4000);
+        var after = tables(open()).get(id, guest.playerId(), guest.reconnectToken());
+        assertThat(after.players()).allSatisfy(p -> assertThat(p.chips()).isEqualTo(4000));
+        assertThat(after.lastHand()).isEqualTo(end.lastHand());
+    }
+
+    @Test
     void runVoteKeepsDeadlineAndPrivateResponsesAcrossRestart() {
         var service = tables(open());
         var a = service.create("Friends", "Alice", 2, false, 0);
