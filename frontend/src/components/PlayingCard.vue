@@ -5,6 +5,7 @@ import { displayRank } from '../services/cards'
 const props = defineProps({
   value: { type: String, default: '??' },
   small: Boolean,
+  spatial: Boolean,
   motion: { type: String, default: '' },
   delay: { type: Number, default: 0 },
   highlighted: Boolean,
@@ -18,10 +19,20 @@ const motionStyle = computed(() => ({ '--card-delay': `${Math.max(0, props.delay
 
 <template>
   <div class="playing-card" :data-suit="hidden ? null : value.slice(-1)" :class="[
-    { hidden, red, small, highlighted, muted },
+    { hidden, red, small, highlighted, muted, spatial },
     motion ? `motion-${motion}` : ''
   ]" :style="motionStyle">
-    <span v-if="hidden" class="card-back">R</span>
+    <template v-if="spatial">
+      <span class="card-shadow" aria-hidden="true"></span>
+      <span class="card-rotor">
+        <span class="card-foil" aria-hidden="true"></span>
+        <span v-if="!hidden" class="card-front">
+          <span class="rank">{{ rank }}</span>
+          <span class="suit">{{ value.slice(-1) }}</span>
+        </span>
+      </span>
+    </template>
+    <span v-else-if="hidden" class="card-back">R</span>
     <template v-else>
       <span class="rank">{{ rank }}</span>
       <span class="suit">{{ value.slice(-1) }}</span>

@@ -1,0 +1,126 @@
+/* Keep the shell at its normal size. Containment, opacity and muted filters
+   belong outside the rotor, so they cannot flatten its two faces together. */
+.room-shell .enhanced .playing-card.spatial {
+  background:none; border:1px solid transparent; box-shadow:none;
+}
+.spatial .card-rotor, .spatial .card-shadow, .spatial .card-foil, .spatial .card-front {
+  position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+}
+.spatial .card-rotor { transform-style:preserve-3d; }
+.spatial .card-shadow { opacity:0; background:#001711; filter:blur(4px); }
+.spatial .card-front, .spatial .card-foil {
+  inset:-1px; backface-visibility:hidden; -webkit-backface-visibility:hidden;
+  box-shadow:0 1px #d4c7ad,0 2px #796b54,0 4px 7px #01120e80;
+}
+.spatial .card-foil, .deal-pack {
+  background:linear-gradient(122deg,#fffae223 10%,transparent 36% 72%,#00181624),
+    url('../assets/river-back.svg') center / 100% 100%;
+}
+.deal-pack {
+  position:absolute; pointer-events:none; opacity:0; z-index:1;
+  width:17%; aspect-ratio:.7; border-radius:9%; top:50%; left:50%;
+  transform:translate(-50%,-55%) rotate(-9deg);
+  box-shadow:0 1px #b1a48c,0 2px #fff6d9,0 3px #928977,0 4px #fff1d4,0 5px #716857,0 7px 10px #001713c9;
+}
+.spatial .card-foil { transform:rotateY(180deg) translateZ(.55px); }
+.spatial.hidden .card-foil { transform:translateZ(.55px); }
+.spatial .card-front {
+  transform:translateZ(.55px); border:1px solid #fffcf4;
+  background:linear-gradient(132deg,#fff 2%,#fffdf6 48%,#f4efe1 90%,#eae1cf);
+}
+.spatial .card-front .rank {
+  position:absolute; top:6%; left:9%; font-size:68cqi; font-weight:850; line-height:1;
+}
+.spatial .card-front .suit { bottom:3%; right:7%; font-size:92cqi; line-height:1; }
+.room-shell .ring .enhanced .seat.all-in .player-chip::before {
+  z-index:7; padding:2px 3px; color:#ffe6bf; background:#83351d;
+  box-shadow:0 1px 3px #0006; animation:none;
+}
+.room-shell .ring .playing-card.small.spatial .rank { font-size:60cqi; }
+.room-shell .ring .playing-card.small.spatial .suit { font-size:75cqi; }
+[data-face=large] .spatial .card-front .rank { font-size:70cqi; }
+[data-face=large] .spatial .card-front .suit { font-size:84cqi; }
+[data-face=dark] .spatial .card-front {
+  background:linear-gradient(145deg,#384040,#141719); border-color:#ceae6e;
+  box-shadow:0 1px #91764b,0 2px #332717,0 5px 9px #00120f88;
+}
+.spatial.highlighted .card-front {
+  border-color:#fff2b5;
+  box-shadow:0 1px #b2934f,0 2px #725123,0 0 0 2px #f9cb63,0 0 17px #f8bf4ebd,0 6px 10px #00130fa8;
+}
+.enhanced .community-cards .spatial.highlighted { translate:0 -3px; transition:translate .24s, filter .24s; }
+.enhanced .community-cards .empty-card {
+  border-color:#b4ddbd38; box-shadow:inset 0 2px 4px #00191646; background:#052e251f;
+}
+
+/* The cover and face use separate DOM nodes, meeting exactly edge-on.
+   No rank or suit enters the DOM before the public river reveal. */
+/* The board shares a stacking context with the seats. Leave their controls
+   clickable while the lifted card passes above the rail. */
+.enhanced.river-focus .board { z-index:5; pointer-events:none; }
+.enhanced.river-focus .board button { pointer-events:auto; }
+.enhanced .community-cards > .spatial { transition:translate .28s, filter .28s, scale .28s; }
+.river-focus .community-cards > .spatial:not(.river-cover,.river-face) {
+  filter:brightness(.66); translate:-24% 0; scale:.94;
+}
+.ring .river-focus .community-cards > .spatial:not(.river-cover,.river-face) { translate:-12% 0; }
+
+.river-focus .spatial:is(.river-cover,.river-face) {
+  z-index:6; --lift:-26%; --focus:1.55; --drift:2%;
+}
+/* Oversample the close-up so the foil pattern and rank stay crisp at peak scale. */
+.river-focus .community-cards .spatial:is(.river-cover,.river-face) .card-rotor {
+  inset:-50%; scale:.5; border-radius:11% / 8%;
+}
+.river-focus .community-cards .river-face .rank { font-size:136cqi; }
+.river-focus .community-cards .river-face .suit { font-size:184cqi; }
+.river-focus .river-skip { left:34%; }
+.ring .river-focus .community-cards .spatial:is(.river-cover,.river-face) {
+  --lift:-20%; --focus:1.31; --drift:-3%;
+}
+.river-focus .run-cards .spatial:is(.river-cover,.river-face) {
+  --lift:0%; --focus:1.13; --drift:0%;
+}
+.river-focus .spatial:is(.river-cover,.river-face)::after {
+  content:''; position:absolute; inset:-40%; pointer-events:none;
+  background:radial-gradient(ellipse,#ffe9a43d 10%,#ffb84d24 43%,transparent 72%);
+  z-index:-1;
+}
+.river-focus .river-cover .card-foil, .river-focus .river-face .card-front {
+  box-shadow:0 0 0 1px #ffedb2,0 2px #b18743,0 0 16px #eec16280;
+}
+@media(prefers-reduced-motion:no-preference) {
+  .river-cover .card-rotor { animation:turn-away 1.3s both; }
+  .river-face .card-rotor { animation:turn-in .48s both; }
+  .river-cover .card-shadow { animation:rise-shadow 1.3s both; }
+  .river-face .card-shadow { animation:land-shadow .48s both; }
+  .river-cover .card-foil::after {
+    content:''; position:absolute; inset:0; border-radius:inherit;
+    background:linear-gradient(117deg,transparent 37%,#fff9cf80 49%,transparent 60%) 140% 0 / 350% 100%;
+    animation:foil-light .86s .13s both;
+  }
+}
+@keyframes turn-away {
+  0% { opacity:0; transform:perspective(460px) translate3d(-110%,25%,0) rotateZ(-13deg) rotateX(32deg) rotateY(0) scale(.82) }
+  16% { opacity:1 }
+  33% { transform:perspective(460px) translate3d(var(--drift),var(--lift),20px) rotateZ(-6deg) rotateX(12deg) rotateY(-12deg) scale(var(--focus)) }
+  71% { transform:perspective(460px) translate3d(var(--drift),var(--lift),26px) rotateZ(3deg) rotateX(-9deg) rotateY(14deg) scale(var(--focus)); animation-timing-function:ease-in }
+  100% { transform:perspective(460px) translate3d(var(--drift),var(--lift),30px) rotateZ(0) rotateX(0) rotateY(-90deg) scale(var(--focus)) }
+}
+@keyframes turn-in {
+  0% { transform:perspective(460px) translate3d(var(--drift),var(--lift),30px) rotateZ(0) rotateX(0) rotateY(90deg) scale(var(--focus)) }
+  50% { transform:perspective(460px) translate3d(var(--drift),var(--lift),26px) rotateZ(-2deg) rotateX(4deg) rotateY(-6deg) scale(var(--focus)) }
+  68% { transform:perspective(460px) translate3d(var(--drift),var(--lift),20px) rotateZ(0) rotateX(0) rotateY(0) scale(var(--focus)) }
+  100% { transform:perspective(460px) translate3d(0,0,0) rotateZ(0) rotateX(0) rotateY(0) scale(1) }
+}
+@keyframes rise-shadow {
+  from { opacity:0 }
+  35%,75% { opacity:.7; transform:translate(var(--drift),8%) scale(1.24) }
+  to { opacity:.48; transform:translate(var(--drift),7%) scale(.38,1.25) }
+}
+@keyframes land-shadow {
+  from { opacity:.48; transform:translate(var(--drift),7%) scale(.38,1.25) }
+  55% { opacity:.7; transform:translate(var(--drift),8%) scale(1.24) }
+  to { opacity:0; transform:translate(0,0) scale(1) }
+}
+@keyframes foil-light { to { background-position:-40% 0 } }

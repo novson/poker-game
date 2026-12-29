@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { currentAwards, poolName } from './payout'
 import { streetMovement } from './chipPile'
+import { cardMotion } from './cardMotion'
 
 // Snapshot only public transitions. No replay on initial load or a restored connection.
 function frame({ table, connected }) {
@@ -53,18 +54,16 @@ export function useTableMotion(props, stage) {
     running.add(animation)
     animation.onfinish = animation.oncancel = () => running.delete(animation)
   }
-  function flip(card, origin, delay, duration) {
+  function flip(card, origin, delay, duration, zoom, board = false) {
+    if (!card) return
     const end = center(card)
-    const rest = getComputedStyle(card).transform
-    const tilt = rest === 'none' ? '' : rest
-    const start = origin ? 'translate(' + (origin.x - end.x) + 'px,' + (origin.y - end.y) + 'px) rotate(-18deg) scale(.62) ' : ''
-    const hidden = card.classList.contains('hidden')
-    play(card, [
-      { transform: start + 'perspective(500px) rotateY(' + (hidden ? 0 : 180) + 'deg)', opacity: origin ? 0 : 1 },
-      { offset: .22, opacity: 1 },
-      { offset: .78, transform: 'perspective(500px) translateY(-4px) rotateY(-7deg) scale(1.05) ' + tilt },
-      { transform: rest }
-    ], duration, delay)
+    const frames = cardMotion({
+      dx:origin ? origin.x - end.x : 0, dy:origin ? origin.y - end.y : 0, zoom, board,
+      hidden:card.classList.contains('hidden'), reveal:!origin, rest:getComputedStyle(card).transform
+    })
+    play(card, frames.path, duration, delay)
+    play(card.querySelector('.card-rotor'), frames.turn, duration, delay)
+    play(card.querySelector('.card-shadow'), frames.shadow, duration, delay)
   }
   function trail(layer, from, to, kind, amount, delay, label = '') {
     const origin = center(layer)
@@ -107,6 +106,15 @@ export function useTableMotion(props, stage) {
     const hub = center(pot)
     const pile = center(root.querySelector('.board-summary .chip-pile') || pot)
     const layer = root.querySelector('.motion-layer')
+    const zoom = layer.getBoundingClientRect().width / layer.offsetWidth || 1
+    const pack = root.querySelector('.deal-pack')
+    const source = fresh && pack ? center(pack) : hub
+    if (fresh && pack && order.length) {
+      play(pack, [
+        { opacity:0, translate:'0 -8px' }, { offset:.12, opacity:1, translate:'0 0' },
+        { offset:.78, opacity:1 }, { opacity:0, translate:'0 3px' }
+      ], order.length * 84 + 210)
+    }
     let collecting = false
     const board = root.querySelectorAll('.community-cards .playing-card')
     const first = fresh ? 0 : prev.board
@@ -122,8 +130,8 @@ export function useTableMotion(props, stage) {
     }
     for (let i = first; i < now.board; i++) {
       if (props.table.runBoards || skipped || (i === 4 && props.riverStep)) continue
-      const origin = i < 3 ? { x: hub.x, y: hub.y - 28 } : { x: hub.x + 35, y: hub.y - 8 }
-      flip(board[i], origin, boardDelay(i), boardDuration(i))
+      const origin = pack ? center(pack) : hub
+      flip(board[i], origin, boardDelay(i), boardDuration(i), zoom, true)
     }
     for (const p of now.players) {
       const seat = root.querySelector('[data-avatar="' + p.id + '"]')?.closest('.seat')
@@ -138,9 +146,9 @@ export function useTableMotion(props, stage) {
           play(button, [{ translate: (from.x-to.x)+'px '+(from.y-to.y)+'px', rotate:'-120deg' },
             { translate:'0 0', rotate:'0deg' }], 460)
         }
-        cards.forEach((card, i) => flip(card, hub, (order.indexOf(p.id) + i * order.length) * 42, 390))
+        cards.forEach((card, i) => flip(card, source, (order.indexOf(p.id) + i * order.length) * 42, 390, zoom))
       } else if (p.visible && old && !old.visible) {
-        cards.forEach((card, i) => flip(card, null, wait + i * 75, 430))
+        cards.forEach((card, i) => flip(card, null, wait + i * 75, 430, zoom))
       }
       if (old && p.status !== old.status && p.status === 'FOLDED') {
         play(seat.querySelector('.hole-cards'), [{ translate: '0 0' }, { translate: '0 10px', rotate: '-9deg' },

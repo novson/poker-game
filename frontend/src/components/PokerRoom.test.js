@@ -755,3 +755,32 @@ it('pushes a bet, gathers each street once and pays out the actual award on a ni
   expect(sums('payout')).toEqual(['250'])
   expect(root.querySelector('.board-summary .chip-pile').dataset.amount).toBe('250')
 })
+
+it('builds separate card surfaces only for the enhanced table and never mounts a concealed face', async () => {
+  const table = reactive(tableWith([
+    seat('me','Alice',1000,{ cards:['A♠','T♥'] }),
+    seat('bob','Bob',1000,{ cards:['??','??'], seat:1 })
+  ], { phase:'FLOP', communityCards:['2♣','3♥','4♦'], enhancedAnimations:true }))
+  mountRoom(table)
+  expect(root.querySelectorAll('.community-cards .card-front')).toHaveLength(3)
+  expect(root.querySelectorAll('.seat.mine .card-rotor .card-front')).toHaveLength(2)
+  expect(root.querySelectorAll('.seat:not(.mine) .card-foil')).toHaveLength(2)
+  expect(root.querySelector('.seat:not(.mine) :is(.card-front,.rank,.suit,[data-suit])')).toBeNull()
+  table.enhancedAnimations = false
+  await nextTick()
+  expect(root.querySelector('.card-rotor')).toBeNull()
+  expect(root.querySelectorAll('.community-cards .rank')).toHaveLength(3)
+})
+
+it('keeps the old deck on classic double boards and in the hand review', async () => {
+  const boards = [['A♥','2♥','3♥','4♥','5♥'],['6♣','7♣','8♣','9♣','T♣']]
+  const table = reactive(tableWith([seat('me','Alice',1000), seat('bob','Bob',1000,{ seat:1 })],
+    { enhancedAnimations:false, lastHand:{ handNumber:1, pot:100, boards, awards:[], events:[] } }))
+  mountRoom(table)
+  expect(root.querySelectorAll('.poker-table .run-cards .playing-card')).toHaveLength(10)
+  expect(root.querySelector('.run-cards .card-rotor')).toBeNull()
+  table.enhancedAnimations = true
+  await nextTick()
+  expect(root.querySelectorAll('.poker-table .run-cards .card-rotor')).toHaveLength(10)
+  expect(root.querySelector('.run-boards.review .card-rotor')).toBeNull()
+})

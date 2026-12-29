@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 200" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="felt" x2=".6" y2="1">
+      <stop stop-color="#186462"/><stop offset=".55" stop-color="#083533"/><stop offset="1" stop-color="#041e23"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" x2=".8" y2="1">
+      <stop stop-color="#ffd483"/><stop offset=".32" stop-color="#fff3c3"/><stop offset=".63" stop-color="#c18b40"/><stop offset="1" stop-color="#ffe2a3"/>
+    </linearGradient>
+    <pattern id="weave" patternUnits="userSpaceOnUse" width="16" height="24">
+      <path d="M8 0 16 12 8 24 0 12Z" fill="none" stroke="#a1dab5" stroke-width="1.15" opacity=".43"/>
+      <circle cx="8" cy="12" r="1.35" fill="#c6d491" opacity=".65"/>
+    </pattern>
+    <path id="corner" d="M15 50V15H50L35 22H22V35Zm11-24h13L26 39Z"/>
+    <g id="petals" fill="none" stroke="#f1c57c" stroke-width="1.7">
+      <ellipse cx="70" cy="100" rx="14" ry="49"/>
+      <ellipse cx="70" cy="100" rx="14" ry="49" transform="rotate(15 70 100)"/>
+      <ellipse cx="70" cy="100" rx="14" ry="49" transform="rotate(30 70 100)"/>
+    </g>
+  </defs>
+  <rect width="140" height="200" rx="10" fill="#f6e8cc"/>
+  <rect x="5" y="5" width="130" height="190" rx="7" fill="url(#felt)"/>
+  <rect x="10" y="10" width="120" height="180" rx="5" fill="url(#weave)" stroke="url(#metal)" stroke-width="2"/>
+  <g fill="url(#metal)">
+    <use href="#corner"/><use href="#corner" transform="translate(140 0) scale(-1 1)"/>
+    <use href="#corner" transform="translate(0 200) scale(1 -1)"/><use href="#corner" transform="rotate(180 70 100)"/>
+    <path d="M70 16 80 34 70 46 60 34ZM70 184 80 166 70 154 60 166Z"/>
+  </g>
+  <path d="M70 36 124 100 70 164 16 100Z" stroke="url(#metal)" stroke-width="3" fill="#103e39"/>
+  <use href="#petals"/><use href="#petals" transform="rotate(45 70 100)"/>
+  <use href="#petals" transform="rotate(90 70 100)"/><use href="#petals" transform="rotate(135 70 100)"/>
+  <circle cx="70" cy="100" r="32" fill="#062927" stroke="url(#metal)" stroke-width="3"/>
+  <path d="M70 76C64 86 48 92 49 104C50 117 63 117 68 110Q67 118 59 121H81Q73 118 72 110C77 117 90 117 91 104C92 92 76 86 70 76Z" fill="url(#metal)"/>
+</svg>

@@ -60,7 +60,8 @@ frontend/                                Vue 3.5 + Vite 7
     components/
       PokerRoom.vue                      ：牌桌、行动条、计时圆环、筹码飞行、AI/语音
       ChipStack.vue                      面值筹码堆与紧凑下注筹码
-      PlayingCard.vue                    扑克牌单元（隐藏态/红黑/动作/高亮）
+      PlayingCard.vue / cardDepth.css     牌面、牌背、光影与河牌翻转
+      ../assets/river-back.svg            升级版共用的本地牌背
     services/                            纯逻辑，以纯逻辑为主（★ 必须保证可单测）
       api.js                             fetch 封装：15s 超时、错误带 status + code
       socket.js                          @stomp/stompjs 封装 watchTable(id, onChange, onStatus, onEvent, onClosed)
@@ -69,6 +70,7 @@ frontend/                                Vue 3.5 + Vite 7
                                         playersNeedingTopUp/topUpWaitPrompt/showdownHoldRemaining/
                                         canAutoStartNextHand（★ 所有牌桌判定都在这里，便于单测）
       chips.js                           topUpBounds/suggestedTopUp
+      cardMotion.js                      发牌、亮牌的平移、翻转与投影关键帧
       chipPile.js / tableMotion.js       面值拆分、逐街归池与派彩动效
       tableView.js                       seatsFromViewer（以自己座位为 12 点钟方向）
       wallet.js / aiProfile.js           钱包选择、奖金预览、AI 配置
@@ -287,6 +289,12 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - `finishHand` 在发放鱿鱼标记和结算罚金后调用一次 `settleSevenTwo`，之后再处理预约和归零补码。主池份额唯一最高者持不同花色的 7 和 2 时自动公开两张牌。无人跟注也适用，跑两次合并份额，平分、只赢边池和退回筹码均不触发。
 - 其他拿到两张底牌的玩家包括弃牌者，用桌上和备用筹码支付，上限为各自现有的本场筹码。中途入座者免付。72 不动钱包、不计欠款、不增发筹码。赢家实收必须等于所有付款之和。`lastHand.sevenTwo` 含 winnerId、nickname、total 和按玩家 ID 索引的 payments，独立于 awards，复盘不保存底牌。净额包含互付，补码不计盈亏。
 - 升级版的 `TableMoment.vue` 和 `spectacle.js` 只读取可见的牌面和服务器结果，按 50、100、200 BB 分档突出底池。结算提示仅在同一手进入 SHOWDOWN 时播放，不能延迟操作、改变派彩或在重连时重播。三连胜和五连败分别使用 form.streak 和 form.losses。
+
+#### 升级版的立体发牌
+
+- `PokerRoom` 的升级版手牌、公共牌和跑两次的现场牌面使用 `PlayingCard` 的 spatial 模式。外层保留原牌位，内层将正反面分开。暗牌只创建牌背和投影，不能把点数、花色或未公开牌面放入 DOM。简洁版、复盘和行动栏仍用原牌面。
+- `tableMotion.js` 使用实际发牌位置和牌桌缩放比例，`cardMotion.js` 分别生成平移、转动和桌面投影。换手、断线和卸载沿用 reset 清理。遵循减少动态效果，重连、快进和暂停时不补播。
+- 河牌时序仍由 `river.js` 控制。CSS 的 cover 阶段 1300 ms，face 落桌 480 ms，双牌面逐次揭晓。保留跳过按钮与原倒计时，不能提前显示牌面和赢家。检查 cardMotion.test.js、river.test.js 和 PokerRoom.test.js。
 
 #### 升级版的筹码堆
 
