@@ -190,6 +190,13 @@ public final class PokerTable {
     private Deck deck;
     private GamePhase phase = GamePhase.WAITING;
     private int dealerSeat = -1;
+    private UUID buttonPlayerId, smallBlindPlayerId, bigBlindPlayerId;
+
+    public boolean isButton(PlayerState player) {
+        return buttonPlayerId == null ? player.seat() == dealerSeat : buttonPlayerId.equals(player.id());
+    }
+    public boolean isSmallBlind(UUID id) { return id.equals(smallBlindPlayerId); }
+    public boolean isBigBlind(UUID id) { return id.equals(bigBlindPlayerId); }
     private int currentTurnSeat = -1;
     private int pot;
     private int currentBet;
@@ -892,6 +899,8 @@ public final class PokerTable {
         // On transition to heads-up, avoid giving the same survivor two big blinds.
         dealerSeat = isTournament() && eligible == 2 && previousBigBlindSeat >= 0
                 ? nextActiveSeat(nextActiveSeat(previousBigBlindSeat)) : nextActiveSeat(dealerSeat);
+        buttonPlayerId = playerAt(dealerSeat).id();
+        smallBlindPlayerId = bigBlindPlayerId = null;
 
         List<PlayerState> active = activePlayers();
         for (int round = 0; round < 2; round++) {
@@ -914,6 +923,8 @@ public final class PokerTable {
 
         int smallBlindSeat = active.size() == 2 ? dealerSeat : nextActiveSeat(dealerSeat);
         int bigBlindSeat = nextActiveSeat(smallBlindSeat);
+        smallBlindPlayerId = playerAt(smallBlindSeat).id();
+        bigBlindPlayerId = playerAt(bigBlindSeat).id();
         postForcedBet(playerAt(smallBlindSeat), smallBlind, "小盲");
         postForcedBet(playerAt(bigBlindSeat), bigBlind, "大盲");
         previousBigBlindSeat = bigBlindSeat;

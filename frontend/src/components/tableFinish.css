@@ -144,7 +144,6 @@
 .room-shell .ring .seat.all-in .player-chip::before { top:-7px; left:0; bottom:auto; transform:none; z-index:4; background:#4d1f13; padding:1px; border-radius:3px; }
 .room-shell .ring .seat .ai-badge { top:-6px; right:0; z-index:3; padding:1px 2px; }
 .room-shell .ring .seat .action-clock { top:0; left:auto; right:-6px; z-index:4; }
-.room-shell .ring .seat .dealer { left:0; top:-6px; z-index:4; }
 .room-shell .ring .seat .hole-cards { min-height:0; gap:1px; margin:0; }
 .room-shell .ring .seat .playing-card.small { width:clamp(24px,4.1vh,38px); }
 .room-shell .ring .seat.mine .playing-card.small { width:clamp(32px,5.7vh,48px); }
@@ -177,7 +176,6 @@
 }
 .room-shell .seat.mine .player-chip:has(.title-badge, .action-clock)::after { display:none; }
 .room-shell .ring .seat .winner-badge { left:auto; right:-3px; top:-10px; z-index:4; }
-.room-shell .ring .seat .player-chip:has(.dealer)::before { left:auto; right:0; }
 .room-shell .ring .seat.all-in .player-chip .ai-badge:not(.ai-action) { display:none; }
 
 .room-shell .ring-speech { display:none; }
@@ -238,4 +236,32 @@
     left:50%; bottom:calc(100% + 5px); transform:translateX(-50%);
     display:flex; align-items:center; gap:5px; width:auto; padding:1px 8px 3px;
   }
+}
+
+.seat-positions {
+  position:absolute; z-index:7; bottom:-9px; left:1px; display:flex; gap:3px;
+  align-items:center; filter:drop-shadow(0 1px 2px #000b);
+}
+.seat-positions > span {
+  min-width:26px; padding:3px 5px; text-align:center; border-radius:4px;
+  color:#101d22; font:900 11px/1 var(--font-ui); letter-spacing:.02em;
+  box-shadow:inset 0 1px #ffffff85; outline:2px solid #081916;
+}
+.seat-positions .dealer {
+  display:grid; place-items:center; box-sizing:border-box; border-radius:50%;
+  width:22px; height:22px; min-width:0; padding:0; font-size:13px; outline:none;
+  border:1px solid #38230a; box-shadow:inset 0 0 0 1px #fff2bb;
+  background:radial-gradient(circle,#ffdf72 53%,transparent 55%),
+    repeating-conic-gradient(#fff4ca 0deg 15deg,#d98b12 15deg 45deg);
+}
+.blind-small { background:linear-gradient(#a8eaff,#56bcff); }
+.blind-big { background:linear-gradient(#ffbd87,#ff8656); }
+.room-shell .seat.folded .player-chip:has(.seat-positions) { opacity:1; }
+.seat.folded .player-chip:has(.seat-positions) > :is(.player-name,.player-stack,.seat-avatar) { opacity:.65; }
+.room-shell .seat.all-in .player-chip:has(.seat-positions)::before { left:auto; right:0; transform:none; }
+@media(max-width:700px) {
+  .seat-positions { left:-2px; bottom:-17px; }
+  .seat-positions .dealer { width:19px; height:19px; font-size:12px; }
+  .seat-positions > span { font-size:10px; padding:2px 3px; min-width:21px; }
+  .room-shell .ring .seat:has(.seat-positions) .bet-chip { margin-top:16px; }
 }

@@ -1088,7 +1088,11 @@ onBeforeUnmount(() => {
                 </svg>
                 <strong>{{ actionClock.seconds || '!' }}</strong>
               </div>
-              <span v-if="seat.player.dealer" class="dealer">D</span>
+              <span v-if="seat.player.dealer || seat.player.smallBlind || seat.player.bigBlind" class="seat-positions">
+                <span v-if="seat.player.dealer" class="dealer" title="庄位 Dealer" aria-label="庄位 Dealer">D</span>
+                <span v-if="seat.player.smallBlind" class="blind-small" title="小盲" aria-label="小盲">SB</span>
+                <span v-if="seat.player.bigBlind" class="blind-big" title="大盲" aria-label="大盲">BB</span>
+              </span>
               <span v-if="thinkingAi?.id === seat.player.id" class="ai-badge ai-thinking"
                 :aria-label="`${seat.player.nickname} 正在思考`">AI <i></i><i></i><i></i></span>
               <span v-else-if="!betweenHands && table.lastAiAction?.playerId === seat.player.id"

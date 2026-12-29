@@ -546,7 +546,6 @@ input[aria-invalid="true"] { border-color: #b97164; }
 .seat.all-in .player-chip { border-color: rgba(225,120,102,.75); }
 .seat.all-in .player-chip::before { content:'ALL IN'; position:absolute; left:50%; bottom:-15px; transform:translateX(-50%); color:#ff9d85; font:800 8px/1 var(--font-ui); letter-spacing:.08em; }
 .seat.mine .player-chip::after { content:'你'; position:absolute; right:-6px; top:-7px; padding:2px 5px; color:#082019; background:var(--green-1); border-radius:4px; font-size:8px; font-weight:800; }
-.dealer { position:absolute; left:-9px; top:-8px; width:21px; height:21px; display:grid; place-items:center; color:#17201c; background:#ede6d6; border:2px solid var(--gold-2); border-radius:50%; font:800 9px/1 var(--font-ui); }
 .ai-badge { position:absolute; right:-5px; top:-7px; padding:2px 4px; color:#d9f5eb; background:#245f50; border:1px solid #63a38f; border-radius:3px; font:800 8px/1.2 var(--font-ui); }
 /* 挂在名牌右侧外面：压在中间会挡住昵称和筹码，放在上方又会压住底牌的花色 */
 .winner-badge { position:absolute; z-index:5; right:-15px; top:50%; width:24px; height:24px; display:grid; place-items:center; transform:translateY(-50%); color:#2b2110; background:linear-gradient(135deg,#f7dda0,#c9973b); border:1px solid #fff0b5; border-radius:50%; box-shadow:0 4px 12px rgba(0,0,0,.45),0 0 14px rgba(242,197,91,.4); font-size:12px; line-height:1; }
@@ -790,7 +789,6 @@ input[aria-invalid="true"] { border-color: #b97164; }
   .player-name { font-size:10px; }
   .player-stack { font-size:10px; }
   .hole-cards { min-height:44px; }
-  .dealer { left:-6px; width:18px; height:18px; font-size:7px; }
   .ai-badge { right:-4px; font-size:7px; }
   .action-clock { right:-15px; width:32px; height:32px; }
   .action-clock strong { font-size:8px; }

@@ -493,7 +493,7 @@ curl -X POST $B/api/tables \
         "chips": 2000, "reserveChips": 8000, "totalChips": 10000,
         "streetBet": 0, "handBet": 0,
         "status": "SITTING",
-        "ai": false, "dealer": false, "currentTurn": false, "canRaise": false,
+        "ai": false, "dealer": false, "smallBlind": false, "bigBlind": false, "currentTurn": false, "canRaise": false,
         "honors": { "rivers": 0, "sevenTwos": 0, "bombs": 0, "steals": 0, "allIns": 0, "squids": 0, "bestGain": 0 },
         "winner": false, "bestCards": [], "cards": [], "leaving": false
       }
@@ -537,13 +537,13 @@ curl "$B/api/tables/$TABLE_ID?playerId=$PID&reconnectToken=$RT"
       "chips": 1980, "reserveChips": 8000, "totalChips": 9980,
       "streetBet": 0, "handBet": 20,
       "status": "ACTIVE",
-      "ai": false, "dealer": true, "currentTurn": true, "canRaise": true,
+      "ai": false, "dealer": true, "smallBlind": true, "bigBlind": false, "currentTurn": true, "canRaise": true,
       "winner": false, "bestCards": [], "cards": ["♠K", "♠Q"], "leaving": false },
     { "id": "b71d982f-...", "nickname": "TEST_A1B2C3D4_03", "seat": 1,
       "chips": 1980, "reserveChips": 8000, "totalChips": 9980,
       "streetBet": 0, "handBet": 20,
       "status": "ACTIVE",
-      "ai": false, "dealer": false, "currentTurn": false, "canRaise": false,
+      "ai": false, "dealer": false, "smallBlind": false, "bigBlind": true, "currentTurn": false, "canRaise": false,
       "winner": false, "bestCards": [], "cards": ["??", "??"], "leaving": false }
   ],
   "version": 7
@@ -722,6 +722,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 ### 前端重要约定
 
 - **手牌胜率**在 AI 私人桌与 AI 锦标赛默认勾选。建桌和局内设置共享本机偏好 `poker.showEquity`，不写入牌桌快照。仅显示本人的估算值。弃牌、局间、断线、暂停、快进及发牌揭晓期间隐藏，全押对决继续使用独立的 EquityPanel。
+- 发牌时按玩家 ID 标记 PlayerView.dealer、smallBlind、bigBlind。双人局庄位兼小盲，炸弹手只显示庄位。旧快照沿用 dealerSeat，下一手补齐盲位。
 - `services/river.js` 仅在底池达到 40 BB 时播放增强河牌动画。进入河牌街用实时 pot，直接摊牌用同手 lastHand.pot，沿用本手 bigBlind。
 - `services/handEquity.js` 仅根据本人两张底牌、可见公共牌及 ACTIVE / ALL_IN 对手数量计算。单挑河牌枚举 990 种组合，其余情况在本机做 4000 次随机范围模拟，平局按份额计算。对手真实底牌、烧牌与未发公共牌不得参与。普通 AI 桌轮到本人后优先使用当前版本的策略胜率。
 - **响应式策略面板**仅在普通 AI 私人桌的对局中显示。只在真人行动时请求 `/advice`，锦标赛只在本地估算胜率，不提供行动建议。朋友桌调用 `/advice` 会 400。

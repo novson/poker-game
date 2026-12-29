@@ -40,7 +40,7 @@ public final class TableViews {
      */
     public record PlayerView(UUID id, String nickname, String avatarInitial, int seat, int chips, int reserveChips, int totalChips,
                              int streetBet, int handBet,
-                             String status, boolean ai, AiProfile.Style aiStyle, boolean dealer, boolean currentTurn, boolean canRaise,
+                             String status, boolean ai, AiProfile.Style aiStyle, boolean dealer, boolean smallBlind, boolean bigBlind, boolean currentTurn, boolean canRaise,
                              boolean winner, List<String> bestCards, List<String> cards,
                              boolean leaving, boolean timedOut,
                              int squidMarkers, boolean squidId, int squidDebt,
@@ -130,7 +130,7 @@ public final class TableViews {
                         player.reserveChips(), player.totalChips(),
                         player.streetBet(), player.handBet() + player.ante(), player.status().name(),
                         player.ai(), player.ai() ? table.aiProfile().forSeat(player.seat()).style() : null,
-                        player.seat() == table.dealerSeat(), !table.paused() && player.seat() == table.currentTurnSeat(),
+                        table.isButton(player), table.isSmallBlind(player.id()), table.isBigBlind(player.id()), !table.paused() && player.seat() == table.currentTurnSeat(),
                         player.raiseAllowed(), table.showdownWinner(player.id()),
                         table.showdownBestCards(player.id()).stream().map(Card::toString).toList(), cards,
                         player.leaving(), player.timedOut(),

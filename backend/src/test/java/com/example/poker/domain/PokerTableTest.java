@@ -10,6 +10,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PokerTableTest {
     @Test
+    void headsUpButtonAndBlindsRotateTogether() {
+        var table = new PokerTable(UUID.randomUUID(), "Friends", 6, 2000, 10, 20);
+        var a = table.join("TEST_ABCD1234_01");
+        var b = table.join("TEST_ABCD1234_02");
+        table.start(a.id());
+        assertThat(table.isButton(a)).isTrue();
+        assertThat(table.isSmallBlind(a.id())).isTrue();
+        assertThat(table.isBigBlind(b.id())).isTrue();
+        table.act(a.id(), ActionType.FOLD, null);
+        table.start(a.id());
+        assertThat(table.isButton(b)).isTrue();
+        assertThat(table.isSmallBlind(b.id())).isTrue();
+        assertThat(table.isBigBlind(a.id())).isTrue();
+    }
+
+    @Test
     void onlyRevealsAnOptedInBotAfterItsUncalledRaiseWins() {
         for (boolean optIn : new boolean[]{true, false}) {
             var table = new PokerTable(UUID.randomUUID(), "AI", 2, 2000, 10, 20, true);

@@ -755,3 +755,11 @@ it('pushes a bet, gathers each street once and pays out the actual award on a ni
   expect(sums('payout')).toEqual(['250'])
   expect(root.querySelector('.board-summary .chip-pile').dataset.amount).toBe('250')
 })
+
+it('shows both dealer and small blind heads up and marks the big blind', () => {
+  mountRoom(tableWith([seat('me','A',2000,{ dealer:true, smallBlind:true }),
+    seat('b','B',2000,{ seat:1, bigBlind:true })]))
+  const labels = id => root.querySelector('[data-avatar="'+id+'"]').closest('.player-chip').querySelector('.seat-positions').textContent
+  expect(labels('me')).toBe('DSB')
+  expect(labels('b')).toBe('BB')
+})
