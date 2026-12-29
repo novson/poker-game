@@ -21,6 +21,7 @@ import ShowdownHands from './ShowdownHands.vue'
 import { compareHands, showdownRows } from '../services/showdown'
 import './social.css'
 import './tableMotion.css'
+import './cardDepth.css'
 import { useTableMotion } from '../services/tableMotion'
 import PlayingCard from './PlayingCard.vue'
 import { createPokerAudio, readAudioPreferences, saveAudioPreferences } from '../services/audio'
@@ -982,15 +983,16 @@ onBeforeUnmount(() => {
         </div>
         <div class="board" :class="{ 'double-board':runs }">
           <template v-if="runs">
-            <RunBoards :boards="runs" :awards="table.runAwards || table.lastHand.awards" :active="table.activeRun"
+            <RunBoards :spatial="table.enhancedAnimations" :boards="runs" :awards="table.runAwards || table.lastHand.awards" :active="table.activeRun"
               :step="riverStep" :viewer="playerId" />
             <button v-if="riverStep" type="button" class="run-skip" @click="emit('skip-river')">
               第 {{ table.activeRun }} 次 · 跳过 ›
             </button>
           </template>
           <div v-else class="community-cards" :class="{ 'bomb-board':table.bombPot }">
+            <span v-if="table.enhancedAnimations" class="deal-pack" aria-hidden="true"></span>
             <span v-if="ringSpeech" role="status" class="ring-speech">{{ ringSpeech }}</span>
-            <PlayingCard v-for="(card, index) in table.communityCards"
+            <PlayingCard v-for="(card, index) in table.communityCards" :spatial="table.enhancedAnimations"
               :key="`${table.handNumber}-${card}-${index}`"
               :value="card"
               :class="{ 'river-face': index === 4 && riverStep === 'face' }"
@@ -998,7 +1000,7 @@ onBeforeUnmount(() => {
               :delay="communityEffect(index).delay"
               :highlighted="communityHighlighted(card)"
               :muted="communityMuted(card)" />
-            <PlayingCard v-if="riverStep === 'cover'" key="river-cover" class="river-cover" />
+            <PlayingCard v-if="riverStep === 'cover'" key="river-cover" spatial class="river-cover" />
             <template v-else>
               <div v-for="index in 5 - table.communityCards.length" :key="`slot-${index}`" class="empty-card"></div>
             </template>
@@ -1048,7 +1050,7 @@ onBeforeUnmount(() => {
         }]">
           <template v-if="seat.player">
             <div class="hole-cards" :class="{ visible: table.phase === 'SHOWDOWN' && seat.player.cards.some(card => card !== '??') }">
-              <PlayingCard v-for="(card, index) in seat.player.cards"
+              <PlayingCard v-for="(card, index) in seat.player.cards" :spatial="table.enhancedAnimations"
                 :key="`${table.handNumber}-${seat.player.id}-${card}-${index}`"
                 :value="card"
                 :motion="table.enhancedAnimations ? '' : holeCardMotion(seat.player, card)"
