@@ -122,7 +122,7 @@ class WalletIsolationTest {
         var game = tables(accounts);
         var controller = new com.example.poker.controller.TableController(game);
         var request = new com.example.poker.dto.Requests.CreateTable("Race","Alice",alice.accountId(),alice.accountToken(),
-                2,true,1,null,false,null,null,null,true,Tournament.Format.TURBO,true,true,null);
+                2,true,1,null,false,null,null,null,true,Tournament.Format.TURBO,true,true,null,null);
         assertThatThrownBy(() -> controller.create(request)).hasMessageContaining("刷新页面");
         assertThatThrownBy(() -> game.create("Race","Alice",alice.accountId(),alice.accountToken(),2,true,1,null,
                 false,null,null,null,true,Tournament.Format.TURBO,true,true,1234)).hasMessageContaining("报名费已变更");

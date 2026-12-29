@@ -23,7 +23,9 @@ export function payoutSummary(table, viewer) {
   const awards = currentAwards(table)
   if (!awards.length || !viewer || viewer.cards.length !== 2) return null
   const received = awards.filter(a => a.playerId === viewer.id).reduce((total,a) => total + a.amount,0)
-  const delta = received - viewer.handBet
+  const transfer = table.lastHand.sevenTwo
+  const adjustment = transfer?.winnerId === viewer.id ? transfer.total : -(transfer?.payments[viewer.id] ?? 0)
+  const delta = received - viewer.handBet + adjustment
   return { received, net:(delta > 0 ? '+' : '') + delta }
 }
 
@@ -38,5 +40,7 @@ export function payoutMessage(table, viewerId) {
     else wins.set(a.playerId, { name, amount:(wins.get(a.playerId)?.amount || 0) + a.amount })
   }
   const paid = Array.from(wins.values(), a => a.name + ' 赢得 ' + a.amount)
+  const transfer = table.lastHand.sevenTwo
+  if (transfer) refunds.push('72 互付 ' + transfer.nickname + ' +' + transfer.total)
   return paid.concat(refunds).join(' · ') + table.message.slice(table.lastHand.result.length)
 }

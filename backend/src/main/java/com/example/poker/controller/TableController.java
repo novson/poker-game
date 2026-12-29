@@ -35,7 +35,7 @@ public class TableController {
         return service.create(request.tableName(), request.nickname(), request.accountId(), request.accountToken(),
                 request.maxPlayers(), request.privateTable(), request.aiPlayers(), request.buyIn(),
                 request.squidGame(), request.squidMarkerCount(), request.squidPenaltyBigBlinds(), request.aiProfile(), !Boolean.FALSE.equals(request.enhancedAnimations()), request.tournament(),
-                !Boolean.FALSE.equals(request.autoClose()), !Boolean.FALSE.equals(request.runTwice()), request.tournamentEntryFee());
+                !Boolean.FALSE.equals(request.autoClose()), !Boolean.FALSE.equals(request.runTwice()), request.tournamentEntryFee(), request.sevenTwoBB());
     }
 
     @PostMapping("/{tableId}/join")

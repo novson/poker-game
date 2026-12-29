@@ -38,6 +38,7 @@ export const api = {
   }),
   settings: () => request('/api/settings'),
   listTables: () => request('/api/tables'),
+  // sevenTwoBB 在建桌时确定，省略或 0 关闭，朋友桌可选 1–10 个大盲。
   createTable: (payload) => request('/api/tables', {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload)
   }),

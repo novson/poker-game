@@ -201,6 +201,16 @@ public class TableService {
                                          Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
                                          AiProfile profile, boolean enhancedAnimations, Tournament.Format format,
                                          boolean autoClose, boolean runTwice, Integer expectedEntryFee) {
+        return create(tableName, nickname, accountId, accountToken, maxPlayers, privateTable, aiPlayers,
+                buyIn, squidGame, squidMarkerCount, squidPenaltyBigBlinds, profile, enhancedAnimations,
+                format, autoClose, runTwice, expectedEntryFee, 0);
+    }
+
+    public TableViews.SessionView create(String tableName, String nickname, UUID accountId, UUID accountToken,
+                                         Integer maxPlayers, Boolean privateTable, Integer aiPlayers, Integer buyIn,
+                                         Boolean squidGame, Integer squidMarkerCount, Integer squidPenaltyBigBlinds,
+                                         AiProfile profile, boolean enhancedAnimations, Tournament.Format format,
+                                         boolean autoClose, boolean runTwice, Integer expectedEntryFee, Integer sevenTwoBB) {
         int seats = maxPlayers == null ? (format == null ? 6 : 9) : maxPlayers;
         if (format == Tournament.Format.MAIN_900 && seats != 9)
             throw new IllegalArgumentException("900 人主赛使用九人桌");
@@ -235,6 +245,7 @@ public class TableService {
         table.configureAnimations(enhancedAnimations);
         table.configureAutoClose(autoClose);
         table.configureRunTwice(runTwice);
+        table.configureSevenTwo(sevenTwoBB == null ? 0 : sevenTwoBB);
         if (isPrivate) table.configureAi(profile);
         PlayerState player = seat(table, nickname, accountId, accountToken, format == null ? buyIn : Integer.valueOf(format.stack), values.defaultBuyIn());
         try {

@@ -128,9 +128,9 @@ class PokerAiStrategyTest {
 
     @Test
     void personalitiesReactDifferentlyOnlyAfterFourCompletedHands() {
-        var few = new com.example.poker.domain.TableForm.Stats(3,0,0,0,1000,"",3,3,0,1);
+        var few = new com.example.poker.domain.TableForm.Stats(3,0,0,0,1000,"",3,3,0,1,0);
         assertThat(PokerAiStrategy.read("AI·阿福", few)).isEqualTo(new PokerAiStrategy.Read(0,0));
-        var pressure = new com.example.poker.domain.TableForm.Stats(8,3,0,500,1000,"",8,7,1,2);
+        var pressure = new com.example.poker.domain.TableForm.Stats(8,3,0,500,1000,"",8,7,1,2,0);
         assertThat(PokerAiStrategy.read("AI·阿福", pressure).call()).isPositive();
         assertThat(PokerAiStrategy.read("AI·红桃", pressure).call()).isNegative();
         assertThat(PokerAiStrategy.read("AI·小河", pressure).attack()).isNegative();

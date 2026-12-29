@@ -115,7 +115,7 @@ class TournamentTest {
         form.finish(true, false, 0, 2200, 2000);
         assertThat(form.stats().title()).isEqualTo("全押先锋");
         for (int i = 0; i < 11; i++) form.finish(true, false, 0, 2000, 1900);
-        assertThat(form.stats()).isEqualTo(new TableForm.Stats(15,3,0,500,2200,"耐心猎手",12,0,12,0));
+        assertThat(form.stats()).isEqualTo(new TableForm.Stats(15,3,0,500,2200,"耐心猎手",12,0,12,0,12));
     }
 
     @Test

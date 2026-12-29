@@ -156,6 +156,23 @@ export function createPokerAudio(environment = globalThis) {
     return true
   }
 
+  function impact(volume = currentVolume) {
+    if (!context || context.state !== 'running' || Number(volume) <= 0) return
+    setVolume(volume)
+    const start = context.currentTime
+    const drum = context.createOscillator()
+    const envelope = context.createGain()
+    drum.frequency.setValueAtTime(185, start)
+    drum.frequency.exponentialRampToValueAtTime(55, start + 0.19)
+    envelope.gain.setValueAtTime(0, start)
+    envelope.gain.linearRampToValueAtTime(0.26, start + 0.008)
+    envelope.gain.exponentialRampToValueAtTime(0.0001, start + 0.29)
+    drum.connect(envelope)
+    envelope.connect(master)
+    drum.start(start)
+    drum.stop(start + 0.3)
+  }
+
   function stopMusic() {
     musicWanted = false
     if (timer) environment.clearInterval(timer)
@@ -188,5 +205,5 @@ export function createPokerAudio(environment = globalThis) {
     master = null
   }
 
-  return { destroy, setVolume, speak, startMusic, stopMusic, tick, unlock }
+  return { destroy, impact, setVolume, speak, startMusic, stopMusic, tick, unlock }
 }

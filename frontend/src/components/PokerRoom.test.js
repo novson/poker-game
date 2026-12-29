@@ -604,3 +604,19 @@ it('offers two preset plans and cancels by clicking the selected one again', asy
   selected.click()
   expect(chipPlans[2]).toEqual({ action: 'CANCEL', target: null, handNumber: 1 })
 })
+
+it('shows one 72 transfer on the live transition and retains it for review', async () => {
+  const players = [seat('me','蓝',1000,{ cards:['7♥','2♣'] }),seat('b','红',1000,{ seat:1,cards:['??','??'] })]
+  const table = reactive(tableWith(players, { phase:'FLOP', sevenTwoBB:2, enhancedAnimations:true }))
+  mountRoom(table)
+  const sevenTwo = { winnerId:'me', nickname:'蓝', total:40, payments:{ b:40 } }
+  table.lastHand = { handNumber:1, events:[], awards:[{ playerId:'me', amount:40, pool:0 }], sevenTwo }
+  table.phase = 'SHOWDOWN'
+  await nextTick()
+  expect(root.querySelector('.moment.seven')?.textContent).toContain('蓝 +40')
+  expect(root.querySelector('.seven-review')?.textContent).toContain('红 −40')
+  table.phase = 'PREFLOP'
+  table.handNumber++
+  await nextTick()
+  expect(root.querySelector('.moment')).toBeNull()
+})

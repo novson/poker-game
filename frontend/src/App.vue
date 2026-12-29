@@ -40,6 +40,8 @@ const maxPlayers = ref(6)
 const privateTable = ref(false)
 const autoClose = ref(true)
 const runTwice = ref(true)
+const sevenTwo = ref(false)
+const sevenTwoBB = ref(2)
 const format = ref('')
 const racing = computed(() => privateTable.value && Boolean(format.value))
 const largeEvent = computed(() => format.value === 'MAIN_900')
@@ -403,6 +405,7 @@ async function createTable() {
     privateTable: privateTable.value,
     autoClose: !privateTable.value && autoClose.value,
     runTwice: !privateTable.value && runTwice.value,
+    sevenTwoBB: !privateTable.value && sevenTwo.value ? sevenTwoBB.value : 0,
     aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
     aiPlayers: racing.value ? maxPlayers.value - 1 : privateTable.value ? aiPlayers.value : 0,
     tournament: racing.value ? format.value : undefined,
@@ -433,6 +436,7 @@ async function join(item) {
   if (!nickname.value.trim()) { error.value = '请先输入昵称'; return }
   const amount = joinBuyIn(item)
   if (!amount.valid) { error.value = amount.message; return }
+  if (item.sevenTwoBB && !window.confirm(`本桌开启 72 游戏。异花 72 获主池唯一最高份额时自动亮牌，其余本手玩家各付 ${item.sevenTwoBB} BB（${item.sevenTwoBB * item.bigBlind}），不足按实付。确认入座？`)) return
   seatPending.value = true
   try { await run(async () => {
     const account = await ensureAccount()
@@ -936,6 +940,15 @@ onBeforeUnmount(() => {
           <label v-if="!racing" class="squid-toggle"><input v-model="squidGame" type="checkbox" />鱿鱼游戏
             <small v-if="squidGame">{{ squidMarkerCount }} 个标记 · 罚金每人 {{ squidPenaltyBigBlinds }} BB</small>
           </label>
+          <div v-if="!privateTable" class="seven-option">
+            <label class="seven-toggle">
+              <input v-model="sevenTwo" type="checkbox" />
+              <span>72 游戏<small v-if="sevenTwo">异花 72 主池份额唯一最高时自动亮牌，其余本手玩家各付，不足按实付。</small></span>
+            </label>
+            <select v-if="sevenTwo" v-model.number="sevenTwoBB" aria-label="72 游戏每人支付">
+              <option v-for="n in 10" :key="n" :value="n">{{ n }} BB</option>
+            </select>
+          </div>
           <label v-if="!privateTable" class="run-twice-toggle">
             <input v-model="runTwice" type="checkbox" />
             <span>允许跑两次<small>全押后有效底池超过 60 BB（{{ tableSettings.bigBlind * 60 }}），5 秒内全员同意才双发。</small></span>
@@ -968,7 +981,7 @@ onBeforeUnmount(() => {
       <div v-if="tablesLoading && !tablesLoaded && !tablesError" class="lobby-loading" role="status">正在加载牌桌…</div>
       <div v-if="tables.length" class="table-list">
         <article v-for="item in tables" :key="item.id" class="table-row">
-          <div class="table-identity"><span class="table-monogram">R</span><span><strong>{{ item.name }}</strong><small><i class="phase-dot" :class="{ waiting: item.phase === 'WAITING' || item.phase === 'SHOWDOWN' }"></i>{{ item.phaseLabel }}</small></span></div>
+          <div class="table-identity"><span class="table-monogram">R</span><span><strong>{{ item.name }}</strong><small><i class="phase-dot" :class="{ waiting: item.phase === 'WAITING' || item.phase === 'SHOWDOWN' }"></i>{{ item.phaseLabel }}<b v-if="item.sevenTwoBB" class="seven-tag">72 · {{ item.sevenTwoBB }} BB</b></small></span></div>
           <span class="table-stakes"><strong>{{ item.smallBlind }}/{{ item.bigBlind }} · {{ item.playerCount }}/{{ item.maxPlayers }} 人</strong><small>默认比赛带入 {{ item.totalChips }} · 输光自动补到 {{ item.minBuyIn }}（罚金优先，差额从钱包追加）</small></span>
           <label class="row-buy-in">比赛带入<input v-model.number="joinBuyIns[item.id]" type="number" :min="joinBuyIn(item).minimum" :max="joinBuyIn(item).maximum" step="1" :aria-invalid="!joinBuyIn(item).valid" :aria-describedby="`buy-in-${item.id}`" :disabled="!tableAvailability(item).available" /><small :id="`buy-in-${item.id}`" :class="{ invalid: !joinBuyIn(item).valid }">{{ joinBuyIn(item).message || `比赛带入 ${joinBuyIn(item).minimum}–${joinBuyIn(item).maximum}` }}</small></label>
           <button :disabled="entryBlocked || !!tablesError || !joinBuyIn(item).valid || !tableAvailability(item).available" @click="join(item)">{{ tableAvailability(item).label }} <span v-if="tableAvailability(item).available" aria-hidden="true">→</span></button>

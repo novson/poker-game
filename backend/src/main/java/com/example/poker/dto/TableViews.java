@@ -21,14 +21,14 @@ public final class TableViews {
     public record TableSummary(UUID id, String name, int playerCount, int maxPlayers, int aiCount,
                                boolean privateTable, int totalChips, int smallBlind, int bigBlind,
                                int minBuyIn, int defaultBuyIn, int maxBuyIn,
-                               GamePhase phase, String phaseLabel, Instant createdAt) {
+                               GamePhase phase, String phaseLabel, Instant createdAt, int sevenTwoBB) {
         public static TableSummary from(PokerTable table) {
             int aiCount = (int) table.players().stream().filter(PlayerState::ai).count();
             int seated = (int) table.players().stream().filter(p -> p.seat() < table.maxPlayers()).count();
             return new TableSummary(table.id(), table.name(), seated, table.maxPlayers(), aiCount,
                     table.privateTable(), table.totalChips(), table.smallBlind(), table.bigBlind(),
                     table.minBuyIn(), table.defaultBuyIn(), table.maxBuyIn(),
-                    table.phase(), table.phase().label(), table.createdAt());
+                    table.phase(), table.phase().label(), table.createdAt(), table.sevenTwoBB());
         }
     }
 
@@ -92,7 +92,7 @@ public final class TableViews {
                             boolean settlementOpen, boolean canSettle, SettlementView settlement,
                             SquidView squid, PokerTable.AiAction lastAiAction, PokerTable.HandReview lastHand, AiProfile aiProfile,
                             String myHandCategory, boolean enhancedAnimations, Tournament.View tournament,
-                            boolean runTwice, PokerTable.VoteView runVote,
+                            boolean runTwice, int sevenTwoBB, PokerTable.VoteView runVote,
                             // 服务端当前时刻（epoch ms）。客户端用它校准自己的时钟，
                             // 否则客户端时钟不准时行动倒计时与结果保留窗口都会算错。
                             long serverTime) {
@@ -117,7 +117,7 @@ public final class TableViews {
             // 钱包金额只在两局之间下发：牌局进行中不暴露钱包，避免被用来推断对手资金
             boolean betweenHands = table.phase() == GamePhase.WAITING || showdown;
             List<PlayerView> playerViews = table.players().stream().map(player -> {
-                // 自己永远看得见；主动亮牌的人公开；真摊牌比过牌才自动亮（无人争抢获胜不替赢家亮）
+                // 自己永远看得见；主动亮牌的人公开；真摊牌比过牌才自动亮（另含 72 中奖时的规则亮牌）
                 boolean visible = player.id().equals(viewerId)
                         || table.revealed(player.id())
                         || table.automaticallyShown(player);
@@ -155,7 +155,7 @@ public final class TableViews {
                     squidView(table), table.lastAiAction(), table.lastHandFor(viewerId),
                     table.privateTable() ? table.aiProfile() : null,
                     viewerCategory(table, viewerId), table.enhancedAnimations(), table.tournamentView(),
-                    table.runTwice(), table.voteView(viewerId), System.currentTimeMillis());
+                    table.runTwice(), table.sevenTwoBB(), table.voteView(viewerId), System.currentTimeMillis());
         }
 
         private static SquidView squidView(PokerTable table) {

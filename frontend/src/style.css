@@ -231,9 +231,9 @@ label > small { color: var(--ink-4); font-size: 11px; font-weight: 450; line-hei
 .motion-choice b:nth-child(2) { transform:rotate(23deg); opacity:.5; }
 .motion-choice b:last-child { background:#15271e; display:grid; place-items:center; }
 .motion-choice b:last-child::after { content:'♦'; font:10px/1 serif; }
-.table-options :is(.squid-toggle, .auto-close-toggle, .run-twice-toggle) { display:flex; align-items:center; gap:7px; margin:0; color:var(--ink-2); font-size:12px; cursor:pointer; }
-.table-options :is(.auto-close-toggle, .run-twice-toggle) small { display:block; margin-top:3px; font-size:11px; color:var(--ink-3); }
-.table-options :is(.squid-toggle, .auto-close-toggle, .run-twice-toggle) input { width:17px; height:17px; margin:0; accent-color:var(--gold-2); }
+.table-options :is(.squid-toggle, .auto-close-toggle, .seven-toggle, .run-twice-toggle) { display:flex; align-items:center; gap:7px; margin:0; color:var(--ink-2); font-size:12px; cursor:pointer; }
+.table-options :is(.auto-close-toggle, .seven-toggle, .run-twice-toggle) small { display:block; margin-top:3px; font-size:11px; color:var(--ink-3); }
+.table-options :is(.squid-toggle, .auto-close-toggle, .seven-toggle, .run-twice-toggle) input { width:17px; height:17px; margin:0; accent-color:var(--gold-2); }
 .table-options .squid-toggle small { margin-left:auto; font-size:10px; color:var(--ink-3); }
 .create-advanced-body .squid-options { grid-column: 1/-1; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding: 10px; background: rgba(214,173,88,.05); border: 1px solid rgba(214,173,88,.22); border-radius: 9px; }
 .create-advanced-body .squid-options p { grid-column: 1/-1; }
@@ -1133,3 +1133,9 @@ input[aria-invalid="true"] { border-color: #b97164; }
 .race-card .race-fee.invalid { color: var(--danger, #ff9999); }
 .race-card .race-prizes { display: block; line-height: 1.5; }
 .account-bankroll small:not(:first-child) { margin-top: 6px; }
+
+.seven-option { display:flex; align-items:center; gap:10px; }
+.seven-option select { width:83px; flex:none; padding:5px; font-size:12px; }
+.seven-option input { flex:none; }
+.seven-tag { display:inline-block; margin-inline:5px; padding:2px 5px; border:1px solid #eab36266;
+  background:#513415; border-radius:5px; color:#ffdf91; font:700 11px/1.2 var(--font-ui); vertical-align:middle; }

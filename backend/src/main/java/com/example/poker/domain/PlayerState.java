@@ -114,14 +114,14 @@ public final class PlayerState {
     public int squidMarkers() { return squidMarkers; }
     public void addSquidMarker() { squidMarkers++; }
     public void resetSquidMarkers() { squidMarkers = 0; }
-    /** 鱿鱼赔付：从桌上筹码里转给别人，不计入下注额。 */
+    /** 局间互付：从桌上筹码里转给别人，不计入下注额。 */
     public void transferChips(int amount) {
         if (amount < 0 || amount > chips) throw new IllegalArgumentException("筹码不足");
         chips -= amount;
     }
 
     /**
-     * 鱿鱼赔付专用：把备用筹码调到桌上用于赔付。与普通补码不同，这里不改玩家状态
+     * 局间互付专用：把备用筹码调到桌上用于赔付。与普通补码不同，这里不改玩家状态
      * （普通补码的 sit() 会把 FOLDED/ALL_IN 翻成 SITTING，破坏牌局结果画面）。
      */
     public void drawFromReserve(int amount) {

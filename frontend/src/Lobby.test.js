@@ -83,6 +83,9 @@ it.each([true, false])('submits the selected animation and squid options (%s)', 
   expect(buttons[0].getAttribute('aria-pressed')).toBe('true')
   const autoClose = root.querySelector('.auto-close-toggle input')
   const twice = root.querySelector('.run-twice-toggle input')
+  const seven = root.querySelector('.seven-toggle input')
+  expect(seven.checked).toBe(false)
+  if (enabled) seven.click()
   expect(twice.checked).toBe(true)
   expect(autoClose.checked).toBe(true)
   expect(squid.checked).toBe(true)
@@ -97,7 +100,21 @@ it.each([true, false])('submits the selected animation and squid options (%s)', 
   root.querySelector('.create-submit').click()
   await settle()
   expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({
-    runTwice: enabled, autoClose: enabled, enhancedAnimations: enabled, squidGame: enabled, squidMarkerCount: enabled ? 6 : null,
+    sevenTwoBB: enabled ? 2 : 0, runTwice: enabled, autoClose: enabled, enhancedAnimations: enabled, squidGame: enabled, squidMarkerCount: enabled ? 6 : null,
     squidPenaltyBigBlinds: enabled ? 2 : null
   }))
+})
+
+it('shows the price of 72 and lets a player decline before joining', async () => {
+  api.listTables.mockResolvedValue([{ ...rules, id:'one', name:'好友桌', phase:'WAITING',
+    playerCount:1, maxPlayers:6, sevenTwoBB:3 }])
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    await mount()
+    expect(root.querySelector('.seven-tag').textContent).toContain('3 BB')
+    root.querySelector('.table-row button').click()
+    await settle()
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('3 BB（60）'))
+    expect(api.createAccount).not.toHaveBeenCalled()
+  } finally { confirm.mockRestore() }
 })

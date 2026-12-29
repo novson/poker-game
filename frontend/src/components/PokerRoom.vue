@@ -5,6 +5,8 @@ import TableArt from './TableArt.vue'
 import Standings from './Standings.vue'
 import TableSocial from './TableSocial.vue'
 import { persona } from '../services/social'
+import TableMoment from './TableMoment.vue'
+import { potHeat } from '../services/spectacle'
 import ChipStack from './ChipStack.vue'
 import RiverChallenge from './RiverChallenge.vue'
 import RunVote from './RunVote.vue'
@@ -179,6 +181,21 @@ const customAvailable = computed(() => me.value?.canRaise !== false && maxTarget
 const payment = computed(() => Number(raiseTo.value) - (me.value?.streetBet || 0))
 const settledPot = computed(() => props.table.phase === 'SHOWDOWN'
   && props.table.lastHand?.handNumber === props.table.handNumber ? props.table.lastHand?.pot : null)
+
+const heat = computed(() => props.table.enhancedAnimations
+  ? potHeat(settledPot.value ?? props.table.pot, props.table.bigBlind) : 0)
+const sevenPayment = computed(() => props.table.lastHand?.sevenTwo)
+const payers = computed(() => Object.entries(sevenPayment.value?.payments ?? {}).map(([id,amount]) => ({
+  id, amount, name:props.table.players.find(p => p.id === id)?.nickname ?? '已离桌'
+})))
+let impactHand
+watch(heat, tier => {
+  const hand = props.table.id + '/' + props.table.handNumber
+  if (tier !== 200 || impactHand === hand) return
+  impactHand = hand
+  if (effectsEnabled.value && props.connected && !tournament.value?.fastForward && !document.hidden)
+    pokerAudio.impact(audioVolume.value)
+})
 
 function stepRaise(direction) {
   const current = Number(raiseTo.value)
@@ -713,6 +730,10 @@ onBeforeUnmount(() => {
       <RunBoards v-if="table.lastHand.boards?.length === 2" review :boards="table.lastHand.boards"
         :awards="table.lastHand.awards" :viewer="playerId" />
       <p v-if="ownPayout" class="own-payout">你本手收回 {{ ownPayout.received }} · 净 {{ ownPayout.net }}<template v-if="table.squid">（不含鱿鱼赔付）</template></p>
+      <div v-if="sevenPayment" class="seven-review">
+        <strong>72 互付 · {{ sevenPayment.nickname }} +{{ sevenPayment.total }}</strong>
+        <span v-for="p in payers" :key="p.id">{{ p.name }} −{{ p.amount }}</span>
+      </div>
       <p><strong>底池 {{ table.lastHand.pot }}</strong><template v-if="!table.lastHand.awards?.length"> · {{ table.lastHand.result }}</template></p>
       <div v-if="table.lastHand.awards?.length" class="pot-awards" aria-label="派彩明细">
         <div v-for="(award, index) in table.lastHand.awards" :key="index">
@@ -736,7 +757,7 @@ onBeforeUnmount(() => {
         <div class="room-meta"><span>{{ table.phaseLabel }}</span><i></i><span>HAND {{ table.handNumber || 0 }}</span>
           <button v-if="table.lastHand && !myTurn" class="review-open" type="button" aria-label="上一手复盘"
             @click="reviewDialog.showModal()">复盘</button></div>
-        <h1>{{ table.name }}</h1>
+        <h1><b v-if="table.sevenTwoBB" class="seven-tag">72 · {{ table.sevenTwoBB }} BB</b>{{ table.name }}</h1>
       </div>
       <div class="room-tools">
         <button v-if="!betweenHands && !tournament && me && !me.leaving" type="button"
@@ -924,8 +945,10 @@ onBeforeUnmount(() => {
         </section>
       </div>
       <div class="table-scene" :inert="tournament?.paused" :class="{ ring }" :style="{ zoom: sceneZoom, width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
-      <div class="poker-table" :class="{ enhanced: table.enhancedAnimations, 'short-table': sceneLayout.tableHeight < 370,
+      <div class="poker-table" :data-heat="heat" :class="{ enhanced: table.enhancedAnimations, 'short-table': sceneLayout.tableHeight < 370,
         'major-pot': (settledPot ?? table.pot) >= 20 * table.bigBlind, 'river-focus': riverStep && riverStep !== 'runout' }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
+        <TableMoment v-if="table.enhancedAnimations && connected && !tournament?.fastForward && !tournament?.paused" :table="table" :heat="heat" :layout="sceneLayout"
+          :shock="['one','rare'].includes(reversalBadge?.tier)" />
         <div class="felt-copy">
           <span><i>♠</i> RIVER ROOM <i>♦</i></span>
           <small>NO LIMIT · {{ table.smallBlind }}/{{ table.bigBlind }}</small>
@@ -990,6 +1013,7 @@ onBeforeUnmount(() => {
           active: seat.player?.currentTurn,
           mine: seat.player?.id === playerId,
           winner: seat.player?.winner,
+          'last-marker': table.squid?.markersRemaining === 1 && seat.player?.squidMarkers === 0 && seat.player.cards.length === 2,
           'pool-focus': focusedWinners?.has(seat.player?.id),
           comeback: comeback && seat.player?.id === comeback,
            'all-in': !betweenHands && seat.player?.status === 'ALL_IN',
@@ -1014,6 +1038,8 @@ onBeforeUnmount(() => {
                 <span v-else-if="seat.player.avatarInitial">{{ seat.player.avatarInitial }}</span>
                 <TableArt v-else-if="seat.player.id === playerId && portrait !== 'initial'" :kind="portrait" />
                 <span v-else>{{ Array.from(seat.player.nickname)[0] }}</span>
+                <i v-if="table.enhancedAnimations && seat.player.form?.streak >= 3" class="form-emblem hot" aria-label="至少三连胜">🔥</i>
+                <i v-else-if="table.enhancedAnimations && seat.player.form?.losses >= 5" class="form-emblem cold" aria-label="至少五连败">☁</i>
                 <span v-if="reactions.get(seat.player.id)?.kind" :key="reactions.get(seat.player.id).key"
                     class="seat-reaction" :class="reactions.get(seat.player.id).kind">
                     <TableArt :kind="reactions.get(seat.player.id).kind" animated />

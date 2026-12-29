@@ -47,6 +47,21 @@ class SqliteRecoveryTest {
     }
 
     @Test
+    void sevenTwoTermsArePublicBeforeJoiningAndSurviveRestart() {
+        var service = tables(open());
+        var host = service.create("Friends", "Alice", null, null, 6, false, 0, null,
+                true, 6, 2, null, true, null, true, true, null, 3);
+        var restored = tables(open());
+        var summary = restored.list().get(0);
+        assertThat(summary.sevenTwoBB()).isEqualTo(3);
+        assertThat(mapper.valueToTree(summary).path("sevenTwoBB").asInt()).isEqualTo(3);
+        var view = restored.join(host.table().id(), "Bob").table();
+        assertThat(view.sevenTwoBB()).isEqualTo(3);
+        assertThat(view.runTwice()).isTrue();
+        assertThat(view.squid()).isNotNull();
+    }
+
+    @Test
     void runVoteKeepsDeadlineAndPrivateResponsesAcrossRestart() {
         var service = tables(open());
         var a = service.create("Friends", "Alice", 2, false, 0);

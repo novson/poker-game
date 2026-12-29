@@ -25,6 +25,7 @@ public final class AccountViews {
     /** 管理员改账号的结果；loginCode 仅在本次设置了新码时返回明文，否则为 null。 */
     public record AdminAccountUpdate(AdminAccount account, String loginCode) {}
 
+    /** 朋友桌 netChips 包含本手 72 互付，补码和回收不算输赢。 */
     public record HandRecord(UUID id, Instant playedAt, UUID tableId, String tableName,
                              long handNumber, String mode, String result,
                              int netChips, int endingChips) {}

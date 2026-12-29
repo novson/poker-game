@@ -156,12 +156,12 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
   一个 k 人小组只需 k-1 笔转账，所以小组越多笔数越少；组内用「最大债主配最大债户」摊平。
 - 约定 `net > 0` 应收钱、`net < 0` 应付钱，转账执行完每人 本金 + 盈亏 已兑现、彼此不再相欠。
 
-### 3.3.2 摊牌：比过牌才自动亮，无人争抢留给赢家自己决定
+### 3.3.2 摊牌与朋友桌 72 亮牌规则
 - **两种结束方式必须区分**：`showdown()`（真摊牌，比过牌）设 `comparedShowdown = true`；
   `awardUncontested()`（其他人都弃了）设 `comparedShowdown = false`。
 - **底牌可见性**（`TableViews.TableView.from()`）：自己永远看得见；`revealed()` 为 true 的人公开；
   只有 `phase == SHOWDOWN && comparedShowdown && status != FOLDED` 才自动亮。
-  所以**无人争抢获胜时不替赢家亮牌**。
+  无人争抢时，只有已开启 72 游戏且满足互付条件的朋友桌会按规则亮出赢家的异花 72。其余情况由赢家决定。
 - **主动亮牌**：朋友桌每手结束后，仍持有两张未公开底牌的人均可自愿亮牌，包括弃牌者。私人桌仅限无人争抢的赢家。
   `showCards(playerId, token)` 校验 token，无权亮牌时抛 `IllegalStateException`。亮牌后写进
   `revealedPlayerIds`，所有人立即可见，`canShowCards` 随之变 false。`start()` 时清空。
@@ -263,6 +263,13 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - PokerTable.advanceStreet 在河牌前、可继续行动者不足两人且仍有至少两人争池时检查投票。有效底池为 pot 减去本手最高投入与次高投入之差，必须严格大于 60 × bigBlind。恰好 60 BB、河牌已发完或仅剩一人均不投票。
 - 只有争池者能看到 runVote（deadline、pot、agreed、required、canVote）。5 秒内全员同意才跑两次，任一拒绝或超时跑一次。请求绑定 handNumber，重复投票不重复计数。重连按服务端截止时间恢复。
 - 两次共用已发公共牌，从同一副牌连续补齐。主池、边池分别对半分，奇数多出的 1 枚给第一次。lastHand.awards[].run 为 0（普通）、1 或 2。两轮只记一手，按罚金和补码前的净额判胜平负。鱿鱼标记按两轮主池获胜份额合计，唯一领先才发，平分按比例计，忽略奇数筹码影响。
+
+#### 72 游戏和视觉提示
+
+- 建桌请求、TableSummary 和 TableView 使用 `sevenTwoBB`。省略或 0 表示关闭，仅朋友桌可选每人 1–10 BB，界面初选 2 BB。入座前显示金额和自动亮牌条件。已有座位时不得修改。
+- `finishHand` 在发放鱿鱼标记和结算罚金后调用一次 `settleSevenTwo`，之后再处理预约和归零补码。主池份额唯一最高者持不同花色的 7 和 2 时自动公开两张牌。无人跟注也适用，跑两次合并份额，平分、只赢边池和退回筹码均不触发。
+- 其他拿到两张底牌的玩家包括弃牌者，用桌上和备用筹码支付，上限为各自现有的本场筹码。中途入座者免付。72 不动钱包、不计欠款、不增发筹码。赢家实收必须等于所有付款之和。`lastHand.sevenTwo` 含 winnerId、nickname、total 和按玩家 ID 索引的 payments，独立于 awards，复盘不保存底牌。净额包含互付，补码不计盈亏。
+- 升级版的 `TableMoment.vue` 和 `spectacle.js` 只读取可见的牌面和服务器结果，按 50、100、200 BB 分档突出底池。结算提示仅在同一手进入 SHOWDOWN 时播放，不能延迟操作、改变派彩或在重连时重播。三连胜和五连败分别使用 form.streak 和 form.losses。
 
 ### 3.9 双钱包与 AI 锦标赛
 
@@ -520,7 +527,7 @@ curl "$B/api/tables/$TABLE_ID?playerId=$PID&reconnectToken=$RT"
 }
 ```
 
-> - **`cards` 对他人永远是 `"??"`**（除非本人主动亮牌，或真摊牌比过牌且未弃牌）。这是防作弊的核心，前端必须按 `'??'` 渲染背面。
+> - **`cards` 对他人永远是 `"??"`**（除非本人主动亮牌、触发 72 互付，或真摊牌比过牌且未弃牌）。这是防作弊的核心，前端必须按 `'??'` 渲染背面。
 > - **`pots[0]` 是主池**；长度 > 1 才存在边池，UI 才显示"边池 1…"。
 > - **`version` 单调递增**，客户端用它丢弃过期响应（见 §5）。
 
@@ -658,6 +665,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 | `players[].status` | SITTING/ACTIVE/ALL_IN/FOLDED/OUT |
 | `players[].winner` / `bestCards` | SHOWDOWN 时赢家标记 + 5 张最优组合（无人争抢或双牌面时 `bestCards` 为空） |
 | `showdownHoldUntil` | 每手结束后保留牌局的截止毫秒时间戳（真摊牌和无人争抢都有；无窗口时为 0） |
+| `sevenTwoBB` / `lastHand.sevenTwo` | 朋友桌每人支付的大盲数和上一手互付明细，未触发时明细为空 |
 | `canShowCards` | 当前 viewer 是否有权主动亮牌，决定要不要渲染亮牌按钮 |
 | `isOwner` | 当前 viewer 是不是牌桌创建人；公开桌的「开始下一局」只给 TA（见 §5.2） |
 | `players[].leaving` | 已预约本手结束后离桌；不能自动开下一局 |

@@ -158,12 +158,15 @@ public final class PokerTable {
         }
     }
 
+    public record SevenTwo(UUID winnerId, String nickname, int total,
+                           Map<UUID, Integer> payments) {}
+
     public record HandReview(long handNumber, List<HandEvent> events, int pot, String result,
                              Integer runoutFrom, List<UUID> contenders, List<PotAward> awards,
-                             List<List<String>> boards) {
+                             List<List<String>> boards, SevenTwo sevenTwo) {
         public HandReview(long hand, List<HandEvent> events, int pot, String result, Integer from,
                           List<UUID> contenders, List<PotAward> awards) {
-            this(hand, events, pot, result, from, contenders, awards, List.of());
+            this(hand, events, pot, result, from, contenders, awards, List.of(), null);
         }
         public HandReview {
             boards = boards == null ? List.of() : boards.stream().map(List::copyOf).toList();
@@ -221,6 +224,17 @@ public final class PokerTable {
 
     // A vote freezes the current street. The deck cursor never advances before consent.
     private boolean runTwice;
+    private int sevenTwoBB;
+
+    public int sevenTwoBB() { return sevenTwoBB; }
+
+    public void configureSevenTwo(int blinds) {
+        if (!players.isEmpty()) throw new IllegalStateException("只能在入座前设置 72 游戏");
+        if (blinds < 0 || blinds > 10 || (blinds > 0 && privateTable))
+            throw new IllegalArgumentException("72 游戏仅限朋友局，每人支付 1 到 10 BB");
+        sevenTwoBB = blinds;
+    }
+
     private long voteUntil;
     private final Set<UUID> votes = new HashSet<>();
     public record VoteView(long deadline, int pot, int agreed, int required, boolean canVote) {}
@@ -1176,10 +1190,10 @@ public final class PokerTable {
         }
         int max = mainShares.values().stream().mapToInt(Integer::intValue).max().orElse(0);
         var leaders = contenders.stream().filter(p -> mainShares.getOrDefault(p, 0) == max).toList();
-        if (leaders.size() == 1) grantSquidMarker(leaders.get(0));
+        PlayerState mainWinner = leaders.size() == 1 ? leaders.get(0) : null;
         message = String.join("；", results);
         finishHand(runoutFrom, contenders.stream().map(PlayerState::id).toList(), awards,
-                twice ? boards.stream().map(b -> b.stream().map(Card::toString).toList()).toList() : List.of());
+                twice ? boards.stream().map(b -> b.stream().map(Card::toString).toList()).toList() : List.of(), mainWinner);
     }
 
     private List<Card> bestFive(PlayerState player) {
@@ -1205,7 +1219,7 @@ public final class PokerTable {
         winner.win(pot);
         showdownWinnerIds.add(winner.id());
         handResults.put(winner.id(), "WIN");
-        // 别人都弃了就替赢家亮牌是不礼貌的：只记获胜，底牌留给 TA 自己决定要不要亮
+        // 别人都弃了就替赢家亮牌是不礼貌的：只记获胜，除 72 互付外由赢家决定要不要亮
         comparedShowdown = false;
         int refund = 0;
         if (isTournament()) {
@@ -1218,15 +1232,40 @@ public final class PokerTable {
             revealedPlayerIds.add(winner.id());
             message += " · 主动亮牌";
         }
-        // 唯一赢下主池（这里就是全部底池）的玩家拿一个鱿鱼标记
-        grantSquidMarker(winner);
         var awards = new ArrayList<PotAward>();
         awards.add(new PotAward(0, winner.id(), winner.nickname(), won, false));
         if (refund > 0) awards.add(new PotAward(1, winner.id(), winner.nickname(), refund, true));
-        finishHand(null, List.of(), awards, List.of());
+        finishHand(null, List.of(), awards, List.of(), winner);
     }
 
-    private void finishHand(Integer runoutFrom, List<UUID> contenders, List<PotAward> awards, List<List<String>> boards) {
+    // Resolve after squid penalties, before chip reservations. Never create debt or charge a wallet.
+    private SevenTwo settleSevenTwo(PlayerState winner) {
+        if (sevenTwoBB == 0 || winner == null) return null;
+        List<Card> cards = winner.holeCards();
+        Card first = cards.get(0), second = cards.get(1);
+        if (first.suit() == second.suit() || !((first.rank() == Rank.SEVEN && second.rank() == Rank.TWO)
+                || (first.rank() == Rank.TWO && second.rank() == Rank.SEVEN))) return null;
+
+        revealedPlayerIds.add(winner.id());
+        Map<UUID, Integer> payments = new HashMap<>();
+        int total = 0;
+        for (PlayerState payer : players) {
+            if (payer == winner || payer.holeCards().size() != 2) continue;
+            int amount = (int) Math.min((long) sevenTwoBB * bigBlind, payer.totalChips());
+            if (amount > payer.chips()) payer.drawFromReserve(amount - payer.chips());
+            payer.transferChips(amount);
+            payments.put(payer.id(), amount);
+            total += amount;
+        }
+        winner.win(total);
+        message += " · 72 互付 " + winner.nickname() + " +" + total;
+        return new SevenTwo(winner.id(), winner.nickname(), total, Map.copyOf(payments));
+    }
+
+    private void finishHand(Integer runoutFrom, List<UUID> contenders, List<PotAward> awards,
+                            List<List<String>> boards, PlayerState mainWinner) {
+        if (mainWinner != null) grantSquidMarker(mainWinner);
+        SevenTwo sevenTwo = settleSevenTwo(mainWinner);
         reviewParticipants.clear();
         // Eliminated tournament spectators still get the public action log.
         players.stream().filter(player -> player.holeCards().size() == 2 || (isTournament() && !player.ai()))
@@ -1234,7 +1273,7 @@ public final class PokerTable {
         // The final pot and tournament highlights exclude uncalled chips. Awards still reconcile every chip.
         int contested = isTournament() || !boards.isEmpty() ? pot - awards.stream().filter(PotAward::refund)
                 .mapToInt(PotAward::amount).sum() : pot;
-        lastHand = new HandReview(handNumber, handEvents, contested, message, runoutFrom, contenders, awards, boards);
+        lastHand = new HandReview(handNumber, handEvents, contested, message, runoutFrom, contenders, awards, boards, sevenTwo);
         for (var p : players) {
             if (p.holeCards().size() != 2) continue;
             int collected = awards.stream().filter(a -> !a.refund() && a.playerId().equals(p.id()))

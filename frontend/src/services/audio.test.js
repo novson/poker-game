@@ -102,6 +102,7 @@ describe('poker audio preferences', () => {
             cancelScheduledValues() {},
             setTargetAtTime() {},
             setValueAtTime() {},
+            linearRampToValueAtTime() {},
             exponentialRampToValueAtTime() {}
           },
           connect() {}
@@ -109,7 +110,7 @@ describe('poker audio preferences', () => {
       }
       createOscillator() {
         const oscillator = {
-          frequency: {},
+          frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
           connect() {},
           start() { oscillator.started = true },
           stop() {}
@@ -126,6 +127,11 @@ describe('poker audio preferences', () => {
     expect(audio.tick(2, 32)).toBe(true)
     expect(oscillators).toHaveLength(1)
     expect(oscillators[0].type).toBe('square')
+    audio.impact(0)
+    expect(oscillators).toHaveLength(1)
+    audio.impact(32)
+    expect(oscillators).toHaveLength(2)
+    expect(oscillators[1].started).toBe(true)
     audio.destroy()
   })
 })
