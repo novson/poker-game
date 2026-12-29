@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { buyInState, defaultSessionBuyIn, tableAvailability } from './lobby'
+import { bombLabel, buyInState, defaultSessionBuyIn, tableAvailability } from './lobby'
 
 const rules = { minBuyIn: 1000, maxBuyIn: 4000, totalChips: 10000 }
 
@@ -38,4 +38,18 @@ it('lets a player take a free seat while a hand is running', () => {
   }
   // 两手之间仍显示常规入座
   expect(tableAvailability({ phase: 'WAITING', playerCount: 2, maxPlayers: 6 }).label).toBe('入座')
+})
+
+it('shows the next scheduled hand, including every-hand and results', () => {
+  expect(bombLabel({})).toBe('')
+  const t = { bombPot:{ interval:10, blinds:5 }, handNumber:0, phase:'WAITING' }
+  expect(bombLabel(t)).toBe('第 10 手炸弹')
+  t.handNumber = 9
+  expect(bombLabel(t)).toBe('下手炸弹')
+  Object.assign(t, { handNumber:10, bombHand:true, phase:'FLOP' })
+  expect(bombLabel(t)).toBe('炸弹 · 5 BB')
+  t.phase = 'SHOWDOWN'
+  expect(bombLabel(t)).toBe('第 20 手炸弹')
+  t.bombPot.interval = 1
+  expect(bombLabel(t)).toBe('下手炸弹')
 })

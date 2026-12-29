@@ -7,26 +7,20 @@
 }
 .motion-layer { position:absolute; inset:0; z-index:3; pointer-events:none; }
 .chip-stream { position:absolute; animation:stream-life .94s var(--lag) both; }
-.chip-stream i {
-  position:absolute; width:15px; height:15px; margin:-8px; border-radius:50%;
-  background:radial-gradient(circle,#d9ab54 0 29%,#80531f 30% 40%,transparent 41%),
-    repeating-conic-gradient(#ffe39a 0 28deg,#ad6829 28deg 45deg);
-  border:1px solid #ffdf91; box-shadow:0 2px #80521d,0 5px 6px #0006;
-  animation:chip-arc .53s cubic-bezier(.26,.62,.38,1) calc(var(--lag) + var(--n) * 37ms) both;
+.chip-stream .chip-pile {
+  position:absolute; translate:-50% -50%;
+  animation:slide-stack .44s cubic-bezier(.22,.65,.33,1) var(--lag) both;
 }
-.chip-stream:not(.payout) i:nth-child(even) {
-  background:radial-gradient(circle,#b33d34 0 32%,#80251c 33% 42%,transparent 43%),
-    repeating-conic-gradient(#ffebe0 0 28deg,#ce4534 28deg 45deg);
-  border-color:#ffb5a6; box-shadow:0 2px #72231d,0 5px 6px #0006;
-}
+.chip-stream.push .chip-pile { animation-duration:.28s; }
+.chip-stream.payout .chip-pile { animation-duration:.68s; }
 .chip-stream strong { position:absolute; color:#ffe1a2; font:800 11px var(--font-numeric);
   text-shadow:0 1px 4px black; animation:bet-rise .68s var(--lag) both; }
 @keyframes stream-life { from { opacity:1 } to { opacity:1 } }
-@keyframes chip-arc {
-  0% { opacity:0; transform:scale(.65) }
-  17%,80% { opacity:1 }
-  46% { transform:translate(calc(var(--tx) * .46 + var(--arc)),calc(var(--ty) * .46 - 18px)) rotate(155deg) scale(1.16) }
-  100% { opacity:0; transform:translate(var(--tx),var(--ty)) rotate(340deg) scale(.7) }
+@keyframes slide-stack {
+  0% { opacity:0; transform:translate(0,0) scale(.85) }
+  12%,82% { opacity:1 }
+  55% { transform:translate(calc(var(--tx) * .56),calc(var(--ty) * .56 - 5px)) scale(1.14) }
+  100% { opacity:0; transform:translate(var(--tx),var(--ty)) scale(.94) }
 }
 @keyframes bet-rise {
   from { opacity:0; transform:translate(-50%,0) }

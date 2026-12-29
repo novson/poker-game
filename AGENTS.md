@@ -59,6 +59,7 @@ frontend/                                Vue 3.5 + Vite 7
     App.vue                              ：大厅 + 账号 + 管理后台三合一
     components/
       PokerRoom.vue                      ：牌桌、行动条、计时圆环、筹码飞行、AI/语音
+      ChipStack.vue                      面值筹码堆与紧凑下注筹码
       PlayingCard.vue                    扑克牌单元（隐藏态/红黑/动作/高亮）
     services/                            纯逻辑，以纯逻辑为主（★ 必须保证可单测）
       api.js                             fetch 封装：15s 超时、错误带 status + code
@@ -68,9 +69,11 @@ frontend/                                Vue 3.5 + Vite 7
                                         playersNeedingTopUp/topUpWaitPrompt/showdownHoldRemaining/
                                         canAutoStartNextHand（★ 所有牌桌判定都在这里，便于单测）
       chips.js                           topUpBounds/suggestedTopUp
+      chipPile.js / tableMotion.js       面值拆分、逐街归池与派彩动效
       tableView.js                       seatsFromViewer（以自己座位为 12 点钟方向）
       wallet.js / aiProfile.js           钱包选择、奖金预览、AI 配置
       clock.js / river.js / payout.js    校时、河牌展示及派奖
+      friendTitles.js                    朋友局称号门槛、并列榜与座位优先级
       roomLayout.js                      牌桌自适应尺寸计算
       tableEffects.js                    boardMotion/turnClock/collectBetFlights/winningCardState
       cards.js                           displayRank（T → 10）
@@ -95,7 +98,7 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 
 ### 3.2 牌桌状态机的边界
 - 牌桌修改使用 `PokerTable` 的 `synchronized` 方法。`PokerTable.access()` 将一次指令、AI 动作提交、账号结算、离桌清理和快照合并在同一个牌桌锁内；定时超时检查使用同一入口，**不允许**在 Controller / Service 重新加锁。
-- 阶段变更顺序：`WAITING → PRE_FLOP → FLOP → TURN → RIVER → SHOWDOWN → WAITING/SHOWDOWN`。
+- 普通手依次经过 WAITING、PRE_FLOP、FLOP、TURN、RIVER、SHOWDOWN。炸弹手从 FLOP 开始行动，见 §3.8。
 - `SHOWDOWN` 期间仍允许补码/回收/重连/下一局；不允许 `act`。
 - **局中入座**：只要有空位，任何阶段都可以 `join`。新玩家 `PlayerState.status = SITTING`，不进 `activePlayers()/contenders()`，所以本手不发牌、不行动、不进底池与边池结算，下一局 `start()` 才转为 `ACTIVE` 参与。牌桌 `message` 会提示“已入座，下一局开始参与”。已满座仍然拒绝。
 - **房间内换座**：入座仍是自动落第一个空位（`firstFreeSeat()`），玩家进桌后在两局之间（`WAITING/SHOWDOWN`）点击空座位换过去。`PokerTable.changeSeat()` 校验范围（`[0, maxPlayers)`，否则“座位号无效”）与占用（“座位已被占用”），换座后按 `seat` 重排 `players`。前端空座位渲染为 `.empty-seat` 按钮，牌局进行中禁用。
@@ -257,12 +260,26 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 
 `AdminController.authorize()` 单独抛 `ResponseStatusException(401)`，**不带 body**。
 
-### 3.8 朋友局的自动关桌与跑两次
+### 3.8 朋友局与普通 AI 桌的可选玩法
 
 - 建桌时 autoClose 和 runTwice 在前端默认勾选，HTTP 省略字段也默认开启。私人桌禁用两项。自动关桌从 createdAt 算起满 12 小时，等 WAITING 或 SHOWDOWN 时统一申请离桌，走正常结算和清理流程。不能直接删除进行中的牌桌。
 - PokerTable.advanceStreet 在河牌前、可继续行动者不足两人且仍有至少两人争池时检查投票。有效底池为 pot 减去本手最高投入与次高投入之差，必须严格大于 60 × bigBlind。恰好 60 BB、河牌已发完或仅剩一人均不投票。
 - 只有争池者能看到 runVote（deadline、pot、agreed、required、canVote）。5 秒内全员同意才跑两次，任一拒绝或超时跑一次。请求绑定 handNumber，重复投票不重复计数。重连按服务端截止时间恢复。
 - 两次共用已发公共牌，从同一副牌连续补齐。主池、边池分别对半分，奇数多出的 1 枚给第一次。lastHand.awards[].run 为 0（普通）、1 或 2。两轮只记一手，按罚金和补码前的净额判胜平负。鱿鱼标记按两轮主池获胜份额合计，唯一领先才发，平分按比例计，忽略奇数筹码影响。
+
+#### 朋友局趣味称号
+
+- 仅朋友局的 `TableView.players[].honors` 提供本桌公开计数。AI 桌和锦标赛为 null。请求与账号数据不变。计数跟随 PlayerState 的 TableForm，换座、重连及 SQLite 恢复保留，结算离桌后不继承。旧快照缺字段时从零累计，不回放旧牌。回退旧服务前需处理新版活动桌快照，旧版严格反序列化无法识别新增字段。
+- `PokerTable.finishHand` 只在结算时记一次。rivers 为单牌面摊牌时，转牌严格落后于至少一位最终争池者、河牌独赢主池。steals 为本街最后主动提高下注且其余人全弃，不检查暗牌。allIns 只含主动操作导致的全押，包括跟注，不含强制盲注和前注。bestGain 为鱿鱼、72 及预约调整前的最高单手净赢。
+- bombs 取炸弹手主池份额唯一领先者，跑两次合并计算。sevenTwos 取实际触发 72 互付的赢家。squids 在 resolveSquidRound 时为每名鱿鱼计一次，不重复计补赔。称号无额外奖励，不参与任何结算。
+- `friendTitles.js` 根据在桌玩家的累计值评选，达到门槛的最高者并列。偷鸡至少 2 手，全押至少 3 手，鱿鱼至少 2 轮，单手净赢至少 10 BB，其他至少 1 手。皇冠中展示全部，座位按规则顺序显示一个，原 form.title 兜底，行动和胜者优先。回归见 FriendTitlesTest、BombPotTest、SqliteRecoveryTest、friendTitles.test.js 与 PokerRoom.test.js。
+
+#### 炸弹底池
+
+- 建桌请求、TableSummary 和 TableView 的 `bombPot` 为可选对象。未传、null 和旧快照均关闭。仅朋友局和普通 AI 桌可用，禁止入座后修改。字段 `interval` 为 1–100 手，界面提供每手、每 3、5、10、20 手。`blinds` 为每人 1–10 BB，界面初选每 10 手投入 5 BB。入座前展示条款。
+- `isBombHand()` 按本桌手号判断，第 N、2N、3N 手触发。按常规轮庄并发两张底牌，用 `postForcedBet` 从每个本手玩家桌上收取前注，不另收大小盲。筹码不足即全押。计入 handBet、清零 streetBet，不纳入锦标赛 antePot，保证短筹码的边池上限正确。
+- 烧一张牌后发出同一组翻牌，庄家左侧首位可行动者先行动，起注 1 BB。若不足两人可行动，沿用 advanceStreet 的全押流程。投票跑两次时共用翻牌。结算、鱿鱼、72 互付、补码沿用现有流程。恢复快照时不重复收取前注。
+- 回归用例见 BombPotTest、SqliteRecoveryTest、lobby.test.js、Lobby.test.js 和 PokerRoom.test.js。
 
 #### 72 游戏和视觉提示
 
@@ -270,6 +287,11 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - `finishHand` 在发放鱿鱼标记和结算罚金后调用一次 `settleSevenTwo`，之后再处理预约和归零补码。主池份额唯一最高者持不同花色的 7 和 2 时自动公开两张牌。无人跟注也适用，跑两次合并份额，平分、只赢边池和退回筹码均不触发。
 - 其他拿到两张底牌的玩家包括弃牌者，用桌上和备用筹码支付，上限为各自现有的本场筹码。中途入座者免付。72 不动钱包、不计欠款、不增发筹码。赢家实收必须等于所有付款之和。`lastHand.sevenTwo` 含 winnerId、nickname、total 和按玩家 ID 索引的 payments，独立于 awards，复盘不保存底牌。净额包含互付，补码不计盈亏。
 - 升级版的 `TableMoment.vue` 和 `spectacle.js` 只读取可见的牌面和服务器结果，按 50、100、200 BB 分档突出底池。结算提示仅在同一手进入 SHOWDOWN 时播放，不能延迟操作、改变派彩或在重连时重播。三连胜和五连败分别使用 form.streak 和 form.losses。
+
+#### 升级版的筹码堆
+
+- `chipPile.js` 用 1000、500、100、25、5、1 拆分整数金额。旧 `chipStacks` 的 BB 估算只控制底池换零密度，面值乘数量之和必须等于金额。底池至多 3 堆各 6 层，下注和移动中至多 1 堆 6 层。超出部分在同面值层的 count 中合并。主池和各边池聚焦时，筹码堆与数字共用 potAmount。
+- 升级版 2–9 人桌使用 `streetMovement`。handBet 增量和 streetBet 区分本街新下注与归池，最后一次跟注与换街同帧时合并归集。切街前读取原下注位置，SHOWDOWN 清除残留的本街标识，按 awards 各笔金额播放派彩或退回。重连、刷新、减少动态效果和快进不重播。旧版继续走 collectBetFlights。全部为前端展示，不能反写牌局或改变派彩。回归见 chipPile.test.js 和 PokerRoom.test.js。
 
 ### 3.9 双钱包与 AI 锦标赛
 
@@ -472,6 +494,7 @@ curl -X POST $B/api/tables \
         "streetBet": 0, "handBet": 0,
         "status": "SITTING",
         "ai": false, "dealer": false, "currentTurn": false, "canRaise": false,
+        "honors": { "rivers": 0, "sevenTwos": 0, "bombs": 0, "steals": 0, "allIns": 0, "squids": 0, "bestGain": 0 },
         "winner": false, "bestCards": [], "cards": [], "leaving": false
       }
     ],
@@ -665,6 +688,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 | `players[].status` | SITTING/ACTIVE/ALL_IN/FOLDED/OUT |
 | `players[].winner` / `bestCards` | SHOWDOWN 时赢家标记 + 5 张最优组合（无人争抢或双牌面时 `bestCards` 为空） |
 | `showdownHoldUntil` | 每手结束后保留牌局的截止毫秒时间戳（真摊牌和无人争抢都有；无窗口时为 0） |
+| `bombPot` / `bombHand` | 触发间隔与每人投入的 BB 数、本手是否为炸弹底池 |
 | `sevenTwoBB` / `lastHand.sevenTwo` | 朋友桌每人支付的大盲数和上一手互付明细，未触发时明细为空 |
 | `canShowCards` | 当前 viewer 是否有权主动亮牌，决定要不要渲染亮牌按钮 |
 | `isOwner` | 当前 viewer 是不是牌桌创建人；公开桌的「开始下一局」只给 TA（见 §5.2） |
@@ -697,7 +721,9 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 
 ### 前端重要约定
 
-- **响应式策略面板**只在 `table.privateTable && !betweenHands` 显示；非私人桌调用 `/advice` 会 400。
+- **手牌胜率**在 AI 私人桌与 AI 锦标赛默认勾选。建桌和局内设置共享本机偏好 `poker.showEquity`，不写入牌桌快照。仅显示本人的估算值。弃牌、局间、断线、暂停、快进及发牌揭晓期间隐藏，全押对决继续使用独立的 EquityPanel。
+- `services/handEquity.js` 仅根据本人两张底牌、可见公共牌及 ACTIVE / ALL_IN 对手数量计算。单挑河牌枚举 990 种组合，其余情况在本机做 4000 次随机范围模拟，平局按份额计算。对手真实底牌、烧牌与未发公共牌不得参与。普通 AI 桌轮到本人后优先使用当前版本的策略胜率。
+- **响应式策略面板**仅在普通 AI 私人桌的对局中显示。只在真人行动时请求 `/advice`，锦标赛只在本地估算胜率，不提供行动建议。朋友桌调用 `/advice` 会 400。
 - **`currentTurn` 与服务端 `currentTurnSeat` 同步**：组件 watch `myTurn` 触发震动/声音；`handNumber` 变化时清空上局 `previousBets` 重新计筹码飞行。
 - **底牌可见性**：`TableViews.TableView.from()` 在 `viewerId == player.id`、该玩家已 `revealed()`、或「真摊牌比过牌且 `status != FOLDED`」时才返回明牌，否则返回 `"??"`。前端 UI 必须按 `seat.player.cards[i] === '??'` 渲染背面。
 ### 5.2 谁掌握「开始下一局」

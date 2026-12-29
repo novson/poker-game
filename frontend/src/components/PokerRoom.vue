@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { levels, styles } from '../services/aiProfile'
 import TableArt from './TableArt.vue'
 import Standings from './Standings.vue'
+import { friendTitles, seatTitle } from '../services/friendTitles'
 import TableSocial from './TableSocial.vue'
 import { persona } from '../services/social'
 import TableMoment from './TableMoment.vue'
@@ -12,6 +13,8 @@ import RiverChallenge from './RiverChallenge.vue'
 import RunVote from './RunVote.vue'
 import RunBoards from './RunBoards.vue'
 import EquityPanel from './EquityPanel.vue'
+import { bombFrequency, bombLabel } from '../services/lobby'
+import { handEquity, opponentCount } from '../services/handEquity'
 import { reversal } from '../services/equity'
 import { currentAwards, payoutMessage, payoutSummary, poolName } from '../services/payout'
 import ShowdownHands from './ShowdownHands.vue'
@@ -41,8 +44,10 @@ const props = defineProps({
   refreshing: Boolean
 })
 const emit = defineEmits(['run-vote', 'pause', 'skip-river', 'action', 'chips', 'plan-chips', 'rebuy', 'start', 'cancel-auto-start', 'emote', 'leave', 'choose-ai', 'settle-leave', 'settle', 'show-cards', 'refresh', 'settle-squid', 'change-seat'])
+const showEquity = defineModel('showEquity', { type:Boolean, default:true })
 const leavePanelOpen = ref(false)
 const standings = ref(null)
+const awards = computed(() => friendTitles(props.table))
 const tournament = computed(() => props.table.tournament)
 const place = computed(() => tournament.value?.places[props.playerId])
 const ring = computed(() => props.table.maxPlayers > 6)
@@ -171,6 +176,23 @@ const me = computed(() => props.table.players.find(player => player.id === props
 const thinkingAi = computed(() => props.table.privateTable
   ? props.table.players.find(player => player.ai && player.currentTurn) : null)
 const myTurn = computed(() => me.value?.currentTurn)
+// Reuse a result across version-only updates and bets. Never read a hidden AI hand.
+const rivals = computed(() => opponentCount(props.table.players, props.playerId))
+const equityKey = computed(() => {
+  const t = props.table
+  if (!showEquity.value || !t.privateTable || !props.connected || t.duel || props.riverStep ||
+      t.tournament?.paused || t.tournament?.fastForward || t.tournament?.champion ||
+      ['WAITING','SHOWDOWN'].includes(t.phase) || !['ACTIVE','ALL_IN'].includes(me.value?.status)) return null
+  if (!rivals.value || me.value.cards?.length !== 2 || me.value.cards.includes('??')) return null
+  return JSON.stringify([t.id, t.handNumber, me.value.cards, t.communityCards, rivals.value])
+})
+const liveEquity = ref(null)
+watch([equityKey, () => myTurn.value && props.advice?.available ? props.advice.equity : null],
+  ([key, advised], [oldKey]) => {
+    if (!key) liveEquity.value = null
+    else if (Number.isFinite(advised)) liveEquity.value = advised
+    else if (key !== oldKey) liveEquity.value = handEquity(me.value.cards, props.table.communityCards, rivals.value)
+  }, { immediate:true })
 const callAmount = computed(() => getCallAmount(props.table, me.value))
 const canStart = computed(() => getCanStart(props.table))
 const topUpWaiting = computed(() => playersNeedingTopUp(props.table)
@@ -368,7 +390,7 @@ const actionClock = computed(() => turnClock(
 const focusedAwards = computed(() => currentAwards(props.table).filter(a => !a.refund && a.pool === focusedPool.value))
 const focusedWinners = computed(() => focusedPool.value == null ? null : new Set(focusedAwards.value.map(a => a.playerId)))
 const potLabel = computed(() => focusedPool.value != null ? poolName({ pool:focusedPool.value })
-  : settledPot.value != null ? '结算底池' : '底池')
+  : props.table.bombHand ? '炸弹底池' : settledPot.value != null ? '结算底池' : '底池')
 const potAmount = computed(() => focusedPool.value == null ? settledPot.value ?? props.table.pot
   : focusedAwards.value.reduce((sum,a) => sum+a.amount,0))
 const winningCards = computed(() => {
@@ -792,7 +814,7 @@ onBeforeUnmount(() => {
         {{ planMatches('ADJUST', table.maxBuyIn) ? '已预约到' : '预约到' }} {{ table.maxBuyIn }}
       </button>
     </section>
-    <Standings ref="standings" :table="table" :viewer="playerId" />
+    <Standings ref="standings" :awards="awards" :table="table" :viewer="playerId" />
     <section v-if="leavePanelOpen" class="leave-panel" aria-label="离桌选项">
       <header><strong>离开牌桌</strong><button type="button" aria-label="关闭离桌选项" @click="leavePanelOpen = false">×</button></header>
       <p v-if="tournament">退出后本场比赛结束。<template v-if="tournament.entryFee > 0">已扣报名费 {{ tournament.entryFee }} AI 金币，提前退出不退，已结算奖励不受影响。</template><template v-else>本场为免费锦标赛，账号金币不变。</template>暂离会暂停比赛，保留手牌、筹码和剩余行动时间。</p>
@@ -852,6 +874,11 @@ onBeforeUnmount(() => {
         <label>我的头像（本机）<select v-model="portrait"><option v-for="(text,key) in portraits" :key="key" :value="key">{{ text }}</option></select></label>
         <label>快捷加注<select v-model="quickConfirm"><option value="direct">直接加注</option><option value="preview">预览后确认</option></select></label>
       </div>
+      <label v-if="table.privateTable" class="sound-toggle equity-toggle">
+        <span><strong>显示手牌胜率</strong><small>按随机对手手牌估算，平局按份额计算</small></span>
+        <input v-model="showEquity" type="checkbox" />
+      </label>
+      <p v-if="table.bombPot" class="bomb-terms">炸弹底池 · {{ bombFrequency(table.bombPot.interval) }}触发，每人 {{ table.bombPot.blinds }} BB（{{ table.bombPot.blinds * table.bigBlind }}）</p>
       <label v-if="table.runTwice" class="sound-toggle">
         <span><strong>本桌始终同意跑两次</strong><small>全押后有效底池超过 60 BB 时自动同意</small></span>
         <input v-model="autoVote" type="checkbox" @change="saveVotePreference" />
@@ -961,7 +988,7 @@ onBeforeUnmount(() => {
               第 {{ table.activeRun }} 次 · 跳过 ›
             </button>
           </template>
-          <div v-else class="community-cards">
+          <div v-else class="community-cards" :class="{ 'bomb-board':table.bombPot }">
             <span v-if="ringSpeech" role="status" class="ring-speech">{{ ringSpeech }}</span>
             <PlayingCard v-for="(card, index) in table.communityCards"
               :key="`${table.handNumber}-${card}-${index}`"
@@ -978,11 +1005,13 @@ onBeforeUnmount(() => {
             <button v-if="riverStep" class="river-skip" type="button" @click="emit('skip-river')">
               {{ riverStep === 'runout' ? '全押发牌' : '河牌' }} · 跳过 ›
             </button>
+            <b v-if="table.bombPot && !riverStep && !ringSpeech && !reversalBadge" class="bomb-tag"
+              :class="{ live:table.bombHand && !betweenHands }">{{ bombLabel(table) }}</b>
             <span v-if="reversalBadge" class="river-comeback" :data-tier="reversalBadge.tier" role="status">{{ reversalBadge.text }}</span>
           </div>
           <div class="board-summary">
-            <ChipStack v-if="table.enhancedAnimations" :amount="settledPot ?? table.pot" :blind="table.bigBlind" />
-            <div class="pot" :class="{ collecting: chipFlights.length }">{{ potLabel }} <strong>{{ potAmount }}</strong></div>
+            <ChipStack v-if="table.enhancedAnimations" :amount="potAmount" :blind="table.bigBlind" />
+            <div class="pot" :class="{ collecting: chipFlights.length, 'bomb-live':table.bombHand }">{{ potLabel }} <strong>{{ potAmount }}</strong></div>
             <span v-if="table.myHandCategory && !verdict && !runs" class="my-hand" aria-label="我的当前牌型">{{ table.myHandCategory }}</span>
           </div>
           <div v-if="table.pots?.length > 1" class="side-pots">
@@ -991,12 +1020,10 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="table.enhancedAnimations" class="motion-layer" aria-hidden="true">
-          <div v-for="t in trails" :key="t.id" class="chip-stream" :class="{ payout: !t.amount }"
+          <div v-for="t in trails" :key="t.id" class="chip-stream" :class="t.kind"
             :style="t.style" @animationend.self="removeTrail(t.id)" @animationcancel.self="removeTrail(t.id)">
-            <i v-for="n in (t.amount ? 4 : 8)" :key="n"
-              :style="{ '--n': n, '--arc': (n % 3 - 1) * 13 + 'px' }"></i>
-            <strong v-if="t.amount">+{{ t.amount }}</strong>
-            <strong v-else-if="t.label" class="payout-label">{{ t.label }}</strong>
+            <ChipStack v-if="t.amount" compact :amount="t.amount" :blind="table.bigBlind" />
+            <strong v-if="t.label" :class="{ 'payout-label':t.kind === 'payout' }">{{ t.label }}</strong>
           </div>
         </div>
         <div v-else class="chip-flight-layer" aria-hidden="true">
@@ -1029,6 +1056,11 @@ onBeforeUnmount(() => {
                 :highlighted="holeCardHighlighted(seat.player, card)"
                 :muted="holeCardMuted(seat.player, card)"
                 small />
+              <span v-if="seat.player.id === playerId && liveEquity != null" class="hand-equity"
+                title="对随机手牌的预计摊牌胜率，平局按份额计算">
+                <small>胜率</small><strong>{{ percent(liveEquity) }}</strong>
+                <i aria-hidden="true" :style="{ transform:'scaleX(' + liveEquity + ')' }"></i>
+              </span>
             </div>
             <div class="player-chip" :title="seat.player.status">
               <button class="seat-avatar" type="button" :data-avatar="seat.player.id"
@@ -1061,7 +1093,8 @@ onBeforeUnmount(() => {
                 :aria-label="`${seat.player.nickname} 正在思考`">AI <i></i><i></i><i></i></span>
               <span v-else-if="!betweenHands && table.lastAiAction?.playerId === seat.player.id"
                 :key="`${table.handNumber}-${table.version}`" class="ai-badge ai-action">{{ table.lastAiAction.label }}</span>
-              <span v-else-if="!seat.player.winner && !seat.player.currentTurn && seat.player.form?.title" class="ai-badge title-badge">{{ seat.player.form.title }}</span>
+              <span v-else-if="!seat.player.winner && !seat.player.currentTurn && seatTitle(awards, seat.player)"
+                class="ai-badge title-badge">{{ seatTitle(awards, seat.player) }}</span>
               <span v-else-if="seat.player.ai && !seat.player.winner" class="ai-badge"
                 :title="levels[table.aiProfile?.level]">{{ styles[seat.player.aiStyle] || 'AI' }}</span>
               <span v-if="seat.player.winner" class="winner-badge" title="本手胜者" aria-label="本手胜者">🏆</span>
@@ -1078,7 +1111,11 @@ onBeforeUnmount(() => {
             </div>
             <span v-if="reactions.get(seat.player.id)?.text" class="seat-speech"
               :key="reactions.get(seat.player.id).key" role="status">{{ reactions.get(seat.player.id).text }}</span>
-            <span v-if="seat.player.streetBet" class="bet-chip"><ChipStack v-if="table.enhancedAnimations" :amount="seat.player.streetBet" :blind="table.bigBlind" />{{ seat.player.streetBet }}</span>
+            <span v-if="seat.player.streetBet && !(table.enhancedAnimations && betweenHands)"
+              class="bet-chip" :data-bettor="seat.player.id">
+              <ChipStack v-if="table.enhancedAnimations" compact :amount="seat.player.streetBet" :blind="table.bigBlind" />
+              {{ seat.player.streetBet }}
+            </span>
           </template>
           <span v-else-if="tournament" class="empty-seat">空位</span>
           <button v-else class="empty-seat" type="button"

@@ -21,14 +21,14 @@ public final class TableViews {
     public record TableSummary(UUID id, String name, int playerCount, int maxPlayers, int aiCount,
                                boolean privateTable, int totalChips, int smallBlind, int bigBlind,
                                int minBuyIn, int defaultBuyIn, int maxBuyIn,
-                               GamePhase phase, String phaseLabel, Instant createdAt, int sevenTwoBB) {
+                               GamePhase phase, String phaseLabel, Instant createdAt, int sevenTwoBB, PokerTable.BombPot bombPot) {
         public static TableSummary from(PokerTable table) {
             int aiCount = (int) table.players().stream().filter(PlayerState::ai).count();
             int seated = (int) table.players().stream().filter(p -> p.seat() < table.maxPlayers()).count();
             return new TableSummary(table.id(), table.name(), seated, table.maxPlayers(), aiCount,
                     table.privateTable(), table.totalChips(), table.smallBlind(), table.bigBlind(),
                     table.minBuyIn(), table.defaultBuyIn(), table.maxBuyIn(),
-                    table.phase(), table.phase().label(), table.createdAt(), table.sevenTwoBB());
+                    table.phase(), table.phase().label(), table.createdAt(), table.sevenTwoBB(), table.bombPot());
         }
     }
 
@@ -44,7 +44,7 @@ public final class TableViews {
                              boolean winner, List<String> bestCards, List<String> cards,
                              boolean leaving, boolean timedOut,
                              int squidMarkers, boolean squidId, int squidDebt,
-                             int buyIn, Integer walletChips, Integer goldChips, TableForm.Stats form,
+                             int buyIn, Integer walletChips, Integer goldChips, TableForm.Stats form, TableForm.Honors honors,
                              PlayerState.ChipPlan chipPlan, String chipNotice) {}
 
     /** 鱿鱼游戏状态：桌上还剩多少标记、赔付欠了多少。 */
@@ -92,7 +92,8 @@ public final class TableViews {
                             boolean settlementOpen, boolean canSettle, SettlementView settlement,
                             SquidView squid, PokerTable.AiAction lastAiAction, PokerTable.HandReview lastHand, AiProfile aiProfile,
                             String myHandCategory, boolean enhancedAnimations, Tournament.View tournament,
-                            boolean runTwice, int sevenTwoBB, PokerTable.VoteView runVote,
+                            boolean runTwice, int sevenTwoBB, PokerTable.BombPot bombPot, boolean bombHand,
+                            PokerTable.VoteView runVote,
                             // 服务端当前时刻（epoch ms）。客户端用它校准自己的时钟，
                             // 否则客户端时钟不准时行动倒计时与结果保留窗口都会算错。
                             long serverTime) {
@@ -137,7 +138,7 @@ public final class TableViews {
                         player.totalBuyIn(),
                         betweenHands && !table.isTournament() && player.id().equals(viewerId) ? player.walletChips() : null,
                         betweenHands && !table.isTournament() && player.id().equals(viewerId) ? player.goldChips() : null,
-                        player.form().stats(),
+                        player.form().stats(), table.privateTable() ? null : player.form().honors(),
                         player.id().equals(viewerId) ? player.chipPlan() : null,
                         player.id().equals(viewerId) ? player.chipNotice() : null);
             }).toList();
@@ -155,7 +156,8 @@ public final class TableViews {
                     squidView(table), table.lastAiAction(), table.lastHandFor(viewerId),
                     table.privateTable() ? table.aiProfile() : null,
                     viewerCategory(table, viewerId), table.enhancedAnimations(), table.tournamentView(),
-                    table.runTwice(), table.sevenTwoBB(), table.voteView(viewerId), System.currentTimeMillis());
+                    table.runTwice(), table.sevenTwoBB(), table.bombPot(), table.isBombHand(),
+                    table.voteView(viewerId), System.currentTimeMillis());
         }
 
         private static SquidView squidView(PokerTable table) {

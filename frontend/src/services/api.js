@@ -38,6 +38,7 @@ export const api = {
   }),
   settings: () => request('/api/settings'),
   listTables: () => request('/api/tables'),
+  // bombPot 为空时关闭，开启时传 { interval, blinds }。
   // sevenTwoBB 在建桌时确定，省略或 0 关闭，朋友桌可选 1–10 个大盲。
   createTable: (payload) => request('/api/tables', {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload)
@@ -52,6 +53,7 @@ export const api = {
   reconnect: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}/reconnect`, {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ playerId, reconnectToken })
   }),
+  // 朋友局 players[].honors 为本桌已结算的公开统计，AI 桌及旧版响应允许为空。
   getTable: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}?${new URLSearchParams({ playerId, reconnectToken })}`),
   advice: (tableId, playerId, reconnectToken) => request(`/api/tables/${tableId}/advice?${new URLSearchParams({ playerId, reconnectToken })}`),
   pause: (tableId, playerId, reconnectToken, paused) => request(`/api/tables/${tableId}/pause`, {

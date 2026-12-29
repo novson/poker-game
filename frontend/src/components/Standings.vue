@@ -1,6 +1,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-const props = defineProps({ table:Object, viewer:String })
+import { seatTitle, titleRules } from '../services/friendTitles'
+const props = defineProps({ table:Object, viewer:String, awards: { type:Array, default:() => [] } })
+const showTitles = computed(() => !props.table.privateTable && !props.table.tournament &&
+  props.table.players.some(p => p.honors))
 const dialog = ref(null)
 const race = computed(() => props.table.tournament)
 const field = computed(() => race.value?.field)
@@ -51,12 +54,27 @@ watch(() => hero.value?.currentTurn, active => { if (active && dialog.value?.ope
       <div v-for="(row,i) in field.leaders" :key="i"><b>{{ row.rank }}</b><span>{{ row.nickname }}</span>
         <strong>{{ row.chips.toLocaleString('zh-CN') }}</strong></div>
     </details>
+    <section v-if="showTitles" class="friend-titles">
+      <h3>本桌趣味称号</h3>
+      <div v-for="award in awards" :key="award.key" class="honor">
+        <strong><i aria-hidden="true">{{ award.icon }}</i>{{ award.name }}</strong>
+        <span>{{ award.leaders.map(p => p.id === viewer ? '你' : p.nickname).join('、') }}</span>
+        <b>{{ award.result }}</b>
+      </div>
+      <details>
+        <summary>{{ awards.length ? '称号规则' : '还没有人上榜，查看称号规则' }}</summary>
+        <small>在桌玩家各项最高者上榜，允许并列和一人多项。</small>
+        <div v-for="rule in titleRules" :key="rule.key" class="honor-rule">
+          <b>{{ rule.name }}</b><span>{{ rule.rule }}</span>
+        </div>
+      </details>
+    </section>
     <h3 v-if="field">本桌战绩</h3>
     <div class="rank-list">
       <div class="rank-head"><span>#</span><span>玩家 / 称号</span><span>筹码</span><span>赢 / 手</span></div>
       <div v-for="(p,i) in rows" :key="p.id" :class="{ self:p.id===viewer, out:race?.places[p.id]>1 }">
         <strong>{{ race?.places[p.id] ?? (field ? '–' : i+1) }}</strong>
-        <span>{{ p.nickname }}<small v-if="p.form?.title">{{ p.form.title }}</small></span>
+        <span>{{ p.nickname }}<small v-if="seatTitle(awards, p)">{{ seatTitle(awards, p) }}</small></span>
         <strong>{{ race?.places[p.id] > 1 ? '已淘汰' : p.chips }}</strong>
         <span>{{ p.form?.wins ?? 0 }}/{{ p.form?.played ?? 0 }}</span>
       </div>
@@ -81,6 +99,23 @@ watch(() => hero.value?.currentTurn, active => { if (active && dialog.value?.ope
 header { position:sticky; top:0; z-index:1; background:#112621; display:flex; align-items:center; justify-content:space-between; padding:12px 0; }
 header button { width:38px; height:38px; font-size:18px; }
 h2,h3 { margin:0; color:#ffdc90; font-size:18px; }
+.friend-titles {
+  padding:12px; border:1px solid #dbb96755; border-radius:12px;
+  background:linear-gradient(120deg,#40382199,#173930 70%);
+}
+.friend-titles h3 { font-size:15px; margin-bottom:5px; }
+.honor,.honor-rule { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  gap:10px; padding:7px 0; font-size:13px; border-bottom:1px solid #ffffff12; }
+.honor strong { display:flex; gap:5px; align-items:center; color:#ffdd91; min-width:7em; }
+.honor i { display:grid; place-items:center; width:20px; height:20px; color:#ffdc87;
+  background:#141b1777; border-radius:50%; font:700 15px/1 serif; }
+.honor:nth-child(odd) i { color:#ffa88e; }
+.honor span { overflow-wrap:anywhere; }
+.honor b { color:#94eaca; font-variant-numeric:tabular-nums; }
+.friend-titles details { border:0; padding:0; margin:8px 0 0; }
+.friend-titles summary { font-size:12px; color:#c0d2c7; }
+.friend-titles small { display:block; margin-top:8px; }
+.honor-rule { grid-template-columns:5.2em 1fr; font-size:12px; line-height:1.5; color:#d9e6de; }
 .level-line { display:grid; gap:4px; font-size:14px; }
 progress { width:100%; height:6px; accent-color:#e9bf68; }
 .rank-list { margin:12px 0; }

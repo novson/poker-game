@@ -21,7 +21,7 @@ function tableWith(players, extra = {}) {
 let chipPlans
 let actions, app, root, started, chipCalls, seatCalls, rebuyCalls
 
-function mountRoom(table, playerId = 'me') {
+function mountRoom(table, playerId = 'me', advice = null) {
   root = document.createElement('div')
   document.body.append(root)
   actions = []
@@ -32,7 +32,7 @@ function mountRoom(table, playerId = 'me') {
   rebuyCalls = []
   app = createApp({
     render: () => h(PokerRoom, {
-      table, playerId, busy: false, connected: true, refreshing: false,
+      table, playerId, advice, busy: false, connected: true, refreshing: false,
       onAction: value => actions.push(value),
       onStart: () => started.push(true),
       onChips: (type, amount) => chipCalls.push({ type, amount }),
@@ -522,6 +522,7 @@ it('animates split main shares together, then side pots and returns, exactly onc
   await nextTick()
   const flying = [...root.querySelectorAll('.chip-stream.payout')]
   expect(flying.map(e => e.textContent)).toEqual(['主池 +150','边池 1 +400','主池 +150','退回 +100'])
+  expect(flying.map(e => e.querySelector('.chip-pile').dataset.amount)).toEqual(['150','400','150','100'])
   const delay = flying.map(e => parseInt(e.style.getPropertyValue('--lag')))
   expect(delay[0]).toBe(delay[2])
   expect(delay[1]).toBeGreaterThan(delay[0])
@@ -532,6 +533,7 @@ it('animates split main shares together, then side pots and returns, exactly onc
   await vi.advanceTimersByTimeAsync(450)
   expect(root.querySelectorAll('.pool-focus')).toHaveLength(1)
   expect(root.querySelector('.pot').textContent).toContain('边池 1 400')
+  expect(root.querySelector('.board-summary .chip-pile').dataset.amount).toBe('400')
   await vi.advanceTimersByTimeAsync(1500)
   expect(root.querySelector('.pool-focus')).toBeNull()
   expect(root.querySelector('.pot').textContent).toContain('结算底池 800')
@@ -619,4 +621,137 @@ it('shows one 72 transfer on the live transition and retains it for review', asy
   table.handNumber++
   await nextTick()
   expect(root.querySelector('.moment')).toBeNull()
+})
+
+it('shows personal equity while waiting for an AI and hides it after folding or disabling', async () => {
+  const table = reactive(tableWith([
+    seat('me','我',900,{cards:['A♠','K♠']}),
+    seat('ai','AI',1000,{seat:1,ai:true,currentTurn:true,cards:['??','??']})
+  ], { privateTable:true, phase:'PRE_FLOP' }))
+  mountRoom(table)
+  const badge = () => root.querySelector('.seat.mine .hand-equity')
+  expect(badge().textContent).toMatch(/胜率.*%/)
+  expect(root.querySelectorAll('.hand-equity')).toHaveLength(1)
+  table.phase = 'RIVER'
+  table.communityCards = ['Q♠','J♠','T♠','4♥','5♥']
+  await nextTick()
+  expect(badge().textContent).toContain('100%')
+  table.players[0].status = 'FOLDED'
+  await nextTick()
+  expect(badge()).toBeNull()
+  table.players[0].status = 'ACTIVE'
+  root.querySelector('.sound-settings-button').click()
+  await nextTick()
+  const toggle = root.querySelector('.equity-toggle input')
+  expect(toggle.checked).toBe(true)
+  toggle.click()
+  await nextTick()
+  expect(badge()).toBeNull()
+  toggle.click()
+  table.duel = { rows:[], estimated:false }
+  await nextTick()
+  expect(badge()).toBeNull()
+  table.duel = null
+  table.phase = 'SHOWDOWN'
+  await nextTick()
+  expect(badge()).toBeNull()
+})
+
+it('keeps normal-play equity off friend tables and supports AI tournaments without advice', async () => {
+  const table = reactive(tableWith([
+    seat('me','我',900,{cards:['A♠','K♠']}),
+    seat('b','对手',1000,{seat:1,cards:['??','??']})
+  ], { phase:'FLOP', communityCards:['T♠','J♠','Q♠'] }))
+  mountRoom(table)
+  expect(root.querySelector('.hand-equity')).toBeNull()
+  table.privateTable = true
+  table.players[1].ai = true
+  table.tournament = { format:'TURBO', places:{}, prizes:[], highlights:[], level:1 }
+  await nextTick()
+  expect(root.querySelector('.hand-equity')).not.toBeNull()
+  expect(root.querySelector('.strategy-panel')).toBeNull()
+})
+
+it('matches the advisor on turn and refreshes only as the visible situation changes', async () => {
+  const table = reactive(tableWith([
+    seat('me','我',900,{cards:['A♠','K♠'], currentTurn:true}),
+    seat('ai','AI',1000,{seat:1,ai:true,cards:['??','??']})
+  ], { privateTable:true, phase:'FLOP', communityCards:['T♠','J♠','4♦'] }))
+  mountRoom(table, 'me', { available:true, equity:.624 })
+  const amount = () => root.querySelector('.hand-equity strong')?.textContent
+  expect(amount()).toBe('62%')
+  table.players[0].currentTurn = false
+  table.players[1].currentTurn = true
+  table.version++
+  await nextTick()
+  expect(amount()).toBe('62%')
+  table.phase = 'TURN'
+  table.communityCards.push('Q♠')
+  await nextTick()
+  expect(amount()).toBe('100%')
+})
+
+it('announces the next bomb hand and labels only live bomb pots', async () => {
+  const table = reactive(tableWith([seat('me','我',1000), seat('b','对手',1000,{ seat:1 })],
+    { bombPot:{ interval:5, blinds:3 }, handNumber:4 }))
+  mountRoom(table)
+  expect(root.querySelector('.bomb-tag').textContent).toContain('下手炸弹')
+  Object.assign(table, { handNumber:5, phase:'FLOP', pot:120, bombHand:true, communityCards:['A♠','T♥','3♣'] })
+  await nextTick()
+  expect(root.querySelector('.pot').textContent).toContain('炸弹底池 120')
+  expect(root.querySelector('.bomb-tag').textContent).toContain('3 BB')
+  Object.assign(table, { handNumber:6, phase:'PRE_FLOP', pot:30, bombHand:false, communityCards:[] })
+  await nextTick()
+  expect(root.querySelector('.pot').textContent).not.toContain('炸弹')
+  expect(root.querySelector('.bomb-tag').textContent).toContain('第 10 手炸弹')
+})
+
+describe('朋友局趣味称号', () => {
+  it('lists ties and all awards in standings, shows just one idle badge and keeps action priority', async () => {
+    const table = reactive(tableWith([
+      seat('me', '甲', 900, { honors: { rivers: 1, allIns: 3 }, form: { title: '全押先锋' } }),
+      seat('bob', '乙', 1100, { seat: 1, honors: { rivers: 1 }, winner: true })
+    ]))
+    mountRoom(table)
+    const badges = () => [...root.querySelectorAll('.title-badge')].map(el => el.textContent)
+    expect(badges()).toEqual(['河牌之王'])
+    const honors = root.querySelector('.friend-titles')
+    expect(honors.textContent).toContain('你、乙')
+    expect(honors.textContent).toContain('全押狂魔')
+    table.players[0].currentTurn = true
+    await nextTick()
+    expect(badges()).toEqual([])
+    table.privateTable = true
+    table.players[0].currentTurn = false
+    await nextTick()
+    expect(root.querySelector('.friend-titles')).toBeNull()
+    expect(badges()).toEqual(['全押先锋'])
+  })
+})
+
+it('pushes a bet, gathers each street once and pays out the actual award on a nine-seat table', async () => {
+  const table = reactive(tableWith([
+    seat('me','Alice',900,{ handBet:100, streetBet:100 }),
+    seat('bob','Bob',900,{ seat:1, handBet:100, streetBet:100 })
+  ], { maxPlayers:9, phase:'TURN', pot:200, enhancedAnimations:true }))
+  mountRoom(table)
+  expect(root.querySelectorAll('.ring .bet-chip .chip-pile')).toHaveLength(2)
+  table.players[0].streetBet = table.players[0].handBet = 125
+  await nextTick()
+  expect(root.querySelector('.chip-stream.push .chip-pile').dataset.amount).toBe('25')
+  table.players[1].handBet = 125
+  table.players.forEach(p => { p.streetBet = 0 })
+  table.phase = 'RIVER'
+  table.pot = 250
+  await nextTick()
+  table.version++
+  await nextTick()
+  const sums = kind => [...root.querySelectorAll('.chip-stream.' + kind + ' .chip-pile')].map(n => n.dataset.amount)
+  expect(sums('collect')).toEqual(['125','125'])
+  table.phase = 'SHOWDOWN'
+  table.players[0].winner = true
+  table.lastHand = { handNumber:1, pot:250, events:[], awards:[{ pool:0, playerId:'me', amount:250 }] }
+  await nextTick()
+  expect(sums('payout')).toEqual(['250'])
+  expect(root.querySelector('.board-summary .chip-pile').dataset.amount).toBe('250')
 })

@@ -29,18 +29,18 @@
 }
 [data-face=dark] .playing-card.red { color:#ff8875; }
 .room-shell .bet-chip { display:flex; align-items:center; gap:4px; background:#071c19f5; }
-.chip-pile { display:inline-flex; align-items:end; height:17px; padding:0 2px 2px; pointer-events:none; }
-.pile-column { --rim:#ac382f; --base:#632923; width:15px; height:10px; position:relative; }
-.pile-column:nth-child(2) { --rim:#26739e; --base:#0e4360; }
-.pile-column:nth-child(3) { --rim:#d09730; --base:#7d571d; }
-.pile-column i {
-  position:absolute; inset:0; border-radius:50%; translate:0 calc(-2px * var(--level));
-  background:radial-gradient(ellipse,var(--rim) 40%,#faecbd 42% 46%,transparent 49%),
-    repeating-conic-gradient(var(--rim) 0deg 36deg,#fff3d9 36deg 54deg);
-  box-shadow:0 2px var(--base),0 3px 3px #0007;
+.room-shell .enhanced .bet-chip { padding:2px 5px; gap:3px; white-space:nowrap; }
+.room-shell .enhanced .bet-chip .chip-pile { height:11px; margin-top:2px; }
+/* Push bets toward the felt, clear of the cards and the hero's equity readout. */
+.table-scene:not(.ring) .enhanced .seat-3 .bet-chip { top:calc(100% + 4px); left:auto; transform:none; }
+.table-scene:not(.ring) .enhanced:not(.short-table) .seat:is(.seat-1,.seat-2) .bet-chip {
+  top:45%; left:calc(100% + 4px); transform:none;
 }
-.bet-chip .chip-pile { height:9px; zoom:.72; }
-.bet-chip .pile-column i { translate:0 calc(-1.2px * var(--level)); }
+.table-scene:not(.ring) .enhanced:not(.short-table) .seat:is(.seat-4,.seat-5) .bet-chip {
+  top:45%; right:calc(100% + 4px); transform:none;
+}
+.room-shell .enhanced .board-summary { justify-content:center; }
+.room-shell .enhanced .board-summary .pot { white-space:nowrap; }
 .hand-review header { z-index:2; }
 .showdown-hands > div,.bankroll-bar .verdict { display:flex; align-items:center; gap:8px; justify-content:space-between; }
 .showdown-hands > div { padding:9px 0; border-bottom:1px solid #ffffff1a; }
@@ -85,6 +85,9 @@
   .short-table .seat-3 { top:-53px; }
   .short-table .seat-3 .bet-chip { top:25px; left:80%; }
   .short-table .seat-0 .bet-chip { top:40px; right:95%; }
+  .table-scene:not(.ring) .enhanced.short-table .seat-0 .bet-chip {
+    top:auto; bottom:3px; right:calc(100% + 5px); transform:none;
+  }
   .short-table .seat-0 { bottom:-54px; }
   .short-table .board { gap:5px; }
   .short-table .board-summary { gap:3px; }
@@ -126,6 +129,7 @@
 .room-shell .seat.knocked { opacity:.5; }
 .room-shell .seat.knocked .hole-cards { display:none; }
 .room-shell .title-badge { color:#ffdf8a; border-color:#b78635; background:#492f13; }
+.room-shell .seat .player-chip .title-badge { z-index:6; pointer-events:none; white-space:nowrap; }
 .room-shell .ring { position:relative; }
 .room-shell .ring .poker-table { position:static; }
 .room-shell .ring .poker-table::after,.room-shell .ring .poker-table::before { display:none; }
@@ -135,7 +139,8 @@
 .room-shell .ring .seat .bet-chip {
   position:static; margin:0; transform:none; padding:1px 4px; line-height:1.1; white-space:nowrap; font-size:10px;
 }
-.room-shell .ring .seat .bet-chip .chip-pile,.room-shell .ring .player-state { display:none; }
+.room-shell .ring .enhanced .seat-0 .bet-chip { position:absolute; top:auto; right:auto; bottom:calc(100% + 5px); }
+.room-shell .ring .player-state { display:none; }
 .room-shell .ring .seat.all-in .player-chip::before { top:-7px; left:0; bottom:auto; transform:none; z-index:4; background:#4d1f13; padding:1px; border-radius:3px; }
 .room-shell .ring .seat .ai-badge { top:-6px; right:0; z-index:3; padding:1px 2px; }
 .room-shell .ring .seat .action-clock { top:0; left:auto; right:-6px; z-index:4; }
@@ -160,6 +165,8 @@
   .room-shell .ring .poker-table .seat.mine .playing-card.small { width:clamp(28px,8vw,36px); }
   .room-shell .ring .poker-table .community-cards > :is(.playing-card,.empty-card) { width:clamp(26px,8.3vw,31px); }
   .room-shell .ring .seat .bet-chip { font-size:9px; }
+  .room-shell .ring .enhanced .seat .bet-chip { padding:1px 3px; gap:2px; }
+  .room-shell .ring .enhanced .bet-chip .chip-pile { zoom:.82; }
   .room-shell .ring .seat .action-clock { width:25px; height:25px; top:0; right:-3px; }
   .room-shell .ring .board-summary { gap:3px; max-width:52vw; flex-wrap:wrap; justify-content:center; }
   .room-shell .ring .pot { padding:3px 5px; font-size:10px; }
@@ -210,3 +217,25 @@
 .room-shell.fast-hand .table-scene * { animation:none!important; transition:none!important; }
 .room-shell.final-table .poker-table { outline:2px solid #fad289; box-shadow:0 0 34px #ffbd4a59,inset 0 0 56px #020d09; }
 .race-card .field-intro { color:#ffe1a1; }
+
+.seat.mine .hand-equity {
+  position:absolute; left:calc(100% + 9px); bottom:6px; display:grid; justify-items:center;
+  width:58px; padding:5px 5px 7px; border:1px solid #6bdec171; border-radius:9px;
+  color:#8df6ce; background:linear-gradient(135deg,#10382f,#071d1a); overflow:hidden;
+  box-shadow:0 3px 10px #001b1580; white-space:nowrap; line-height:1.1;
+}
+.hand-equity small { font-size:11px; color:#cee7dd; }
+.hand-equity strong { font:800 18px/1.25 var(--font-numeric); font-variant-numeric:tabular-nums; }
+.hand-equity i { position:absolute; bottom:0; left:0; width:100%; height:3px; background:#66e6b4; transform-origin:left; }
+@media (max-width:700px), (max-height:620px) {
+  .seat.mine .hand-equity { left:calc(100% + 6px); width:44px; padding:3px 2px 5px; bottom:5px; }
+  .hand-equity small { font-size:10px; }
+  .hand-equity strong { font-size:14px; }
+}
+@media (max-width:700px) {
+  .ring .seat.mine .hand-equity { left:calc(100% + 12px); bottom:10px; }
+  .table-scene:not(.ring) .short-table .seat.mine .hand-equity {
+    left:50%; bottom:calc(100% + 5px); transform:translateX(-50%);
+    display:flex; align-items:center; gap:5px; width:auto; padding:1px 8px 3px;
+  }
+}

@@ -26,3 +26,16 @@ export function tableAvailability(table) {
   if (!['WAITING', 'SHOWDOWN'].includes(table.phase)) return { available: true, label: '入座（下一局）' }
   return { available: true, label: '入座' }
 }
+
+export function bombFrequency(interval) {
+  return interval === 1 ? '每手' : '每 ' + interval + ' 手'
+}
+
+// Derive the next scheduled hand from the server's counter, including after reconnect.
+export function bombLabel(table) {
+  if (!table.bombPot) return ''
+  const { interval, blinds } = table.bombPot
+  if (table.bombHand && table.phase !== 'SHOWDOWN') return '炸弹 · ' + blinds + ' BB'
+  const remaining = interval - table.handNumber % interval
+  return remaining === 1 ? '下手炸弹' : '第 ' + (table.handNumber + remaining) + ' 手炸弹'
+}

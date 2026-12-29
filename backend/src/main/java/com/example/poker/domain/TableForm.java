@@ -12,6 +12,28 @@ public final class TableForm {
     public record Stats(int played, int wins, int streak, int bestPot, int peak, String title,
                         int sample, int raises, int folds, int shoves, int losses) {}
 
+    // Friend-table totals are independent of the rolling 12-hand AI sample.
+    private int rivers, sevenTwos, bombs, steals, allIns, squids, bestGain;
+    private boolean voluntaryAllIn;
+    public record Honors(int rivers, int sevenTwos, int bombs, int steals, int allIns, int squids, int bestGain) {}
+
+    public Honors honors() {
+        return new Honors(rivers, sevenTwos, bombs, steals, allIns, squids, bestGain);
+    }
+
+    void markAllIn() { voluntaryAllIn = true; }
+    void recordRiverWin() { rivers++; }
+    void recordSevenTwo() { sevenTwos++; }
+    void recordBombWin() { bombs++; }
+    void recordSteal() { steals++; }
+    void recordSquid() { squids++; }
+
+    void finishFriendHand(int gain) {
+        bestGain = Math.max(bestGain, gain);
+        if (voluntaryAllIn) allIns++;
+        voluntaryAllIn = false;
+    }
+
     void raise() { raised = true; }
 
     void finish(boolean folded, boolean shoved, int collected, int start, int end) {

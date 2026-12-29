@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { levels, styles, styleHints } from './services/aiProfile'
 import HandTrend from './components/HandTrend.vue'
+import { readEquityPreference, saveEquityPreference } from './services/handEquity'
 import { useRiver } from './services/river'
 import PokerRoom from './components/PokerRoom.vue'
 import { api } from './services/api'
@@ -9,7 +10,7 @@ import { clearPokerAccount, normalizeLoginCodeInput, readPokerAccount, savePoker
 import { clearPokerSession, readPokerSession, savePokerSession } from './services/session'
 import { watchTable } from './services/socket'
 import { createTableRefresh, shouldApplyTable, tableExitMessage } from './services/tableSync'
-import { buyInState, defaultSessionBuyIn, tableAvailability } from './services/lobby'
+import { bombFrequency, buyInState, defaultSessionBuyIn, tableAvailability } from './services/lobby'
 import { soloWaitingSeat } from './services/rules'
 import { syncServerClock } from './services/clock'
 import { walletBalance, prizeBands } from './services/wallet'
@@ -38,8 +39,13 @@ const historyFilter = ref('ALL')
 const tableName = ref('周末牌局')
 const maxPlayers = ref(6)
 const privateTable = ref(false)
+const showEquity = ref(readEquityPreference())
+watch(showEquity, saveEquityPreference)
 const autoClose = ref(true)
 const runTwice = ref(true)
+const bombEnabled = ref(false)
+const bombInterval = ref(10)
+const bombBlinds = ref(5)
 const sevenTwo = ref(false)
 const sevenTwoBB = ref(2)
 const format = ref('')
@@ -405,6 +411,7 @@ async function createTable() {
     privateTable: privateTable.value,
     autoClose: !privateTable.value && autoClose.value,
     runTwice: !privateTable.value && runTwice.value,
+    bombPot: !racing.value && bombEnabled.value ? { interval:bombInterval.value, blinds:bombBlinds.value } : null,
     sevenTwoBB: !privateTable.value && sevenTwo.value ? sevenTwoBB.value : 0,
     aiProfile: privateTable.value ? { level: aiLevel.value, style: aiStyle.value } : undefined,
     aiPlayers: racing.value ? maxPlayers.value - 1 : privateTable.value ? aiPlayers.value : 0,
@@ -436,7 +443,13 @@ async function join(item) {
   if (!nickname.value.trim()) { error.value = '请先输入昵称'; return }
   const amount = joinBuyIn(item)
   if (!amount.valid) { error.value = amount.message; return }
-  if (item.sevenTwoBB && !window.confirm(`本桌开启 72 游戏。异花 72 获主池唯一最高份额时自动亮牌，其余本手玩家各付 ${item.sevenTwoBB} BB（${item.sevenTwoBB * item.bigBlind}），不足按实付。确认入座？`)) return
+  const rules = []
+  if (item.sevenTwoBB) rules.push(`72 游戏 · 异花 72 获主池唯一最高份额时自动亮牌，其余本手玩家各付 ${item.sevenTwoBB} BB（${item.sevenTwoBB * item.bigBlind}），不足按实付。`)
+  if (item.bombPot) {
+    const { interval, blinds } = item.bombPot
+    rules.push(`炸弹底池 · ${bombFrequency(interval)}触发，每人投入 ${blinds} BB（${blinds * item.bigBlind}），不足则全押。免大小盲，直接翻牌。`)
+  }
+  if (rules.length && !window.confirm([...rules, '确认入座？'].join('\n'))) return
   seatPending.value = true
   try { await run(async () => {
     const account = await ensureAccount()
@@ -530,12 +543,10 @@ async function loadAdvice() {
   if (adviceKey === key) return
   const requestId = ++adviceRequest
   adviceKey = key
+  advice.value = null
   if (!table.value?.privateTable || table.value.tournament || !playerId.value
       || !table.value.players.some(p => p.id === playerId.value && p.currentTurn)
-      || ['WAITING', 'SHOWDOWN'].includes(table.value.phase)) {
-    advice.value = null
-    return
-  }
+      || ['WAITING', 'SHOWDOWN'].includes(table.value.phase)) return
   try {
     const latest = await api.advice(table.value.id, playerId.value, reconnectToken.value)
     if (requestId === adviceRequest) advice.value = latest
@@ -844,7 +855,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PokerRoom ref="room" v-if="table" :table="display" :player-id="playerId" :advice="step ? null : advice"
+  <PokerRoom ref="room" v-if="table" v-model:show-equity="showEquity" :table="display" :player-id="playerId" :advice="step ? null : advice"
     :river-step="step" :comeback="comeback" @skip-river="finish"
     :busy="busy" :connected="connected && tableSynced" :refreshing="refreshing"
     @pause="pauseRace" @action="action" @chips="adjustChips" @plan-chips="planChips" @rebuy="rebuy" @start="start" @cancel-auto-start="cancelAutoStart" @emote="sendEmote" @leave="leave" @choose-ai="chooseAiTable" @settle-leave="settleLeave" @settle="settle" @run-vote="runVote" @show-cards="showCards" @settle-squid="settleSquid" @change-seat="changeSeat" @refresh="refresh" />
@@ -937,9 +948,24 @@ onBeforeUnmount(() => {
               {{ full ? '动画全面升级版' : '旧版简洁版' }}
             </button>
           </div>
+          <label v-if="privateTable" class="equity-toggle">
+            <input v-model="showEquity" type="checkbox" />显示手牌胜率
+          </label>
           <label v-if="!racing" class="squid-toggle"><input v-model="squidGame" type="checkbox" />鱿鱼游戏
             <small v-if="squidGame">{{ squidMarkerCount }} 个标记 · 罚金每人 {{ squidPenaltyBigBlinds }} BB</small>
           </label>
+          <div v-if="!racing" class="bomb-option">
+            <label class="bomb-toggle"><input v-model="bombEnabled" type="checkbox" />炸弹底池</label>
+            <template v-if="bombEnabled">
+              <select v-model.number="bombInterval" aria-label="炸弹底池触发间隔">
+                <option v-for="n in [1, 3, 5, 10, 20]" :key="n" :value="n">{{ bombFrequency(n) }}</option>
+              </select>
+              <select v-model.number="bombBlinds" aria-label="炸弹底池每人投入">
+                <option v-for="n in 10" :key="n" :value="n">{{ n }} BB</option>
+              </select>
+              <small>每人投入 {{ bombBlinds * tableSettings.bigBlind }}，不足则全押。免大小盲，直接翻牌。</small>
+            </template>
+          </div>
           <div v-if="!privateTable" class="seven-option">
             <label class="seven-toggle">
               <input v-model="sevenTwo" type="checkbox" />
@@ -982,7 +1008,9 @@ onBeforeUnmount(() => {
       <div v-if="tables.length" class="table-list">
         <article v-for="item in tables" :key="item.id" class="table-row">
           <div class="table-identity"><span class="table-monogram">R</span><span><strong>{{ item.name }}</strong><small><i class="phase-dot" :class="{ waiting: item.phase === 'WAITING' || item.phase === 'SHOWDOWN' }"></i>{{ item.phaseLabel }}<b v-if="item.sevenTwoBB" class="seven-tag">72 · {{ item.sevenTwoBB }} BB</b></small></span></div>
-          <span class="table-stakes"><strong>{{ item.smallBlind }}/{{ item.bigBlind }} · {{ item.playerCount }}/{{ item.maxPlayers }} 人</strong><small>默认比赛带入 {{ item.totalChips }} · 输光自动补到 {{ item.minBuyIn }}（罚金优先，差额从钱包追加）</small></span>
+          <span class="table-stakes"><strong>{{ item.smallBlind }}/{{ item.bigBlind }} · {{ item.playerCount }}/{{ item.maxPlayers }} 人</strong>
+            <small v-if="item.bombPot" class="bomb-terms">炸弹底池 · {{ bombFrequency(item.bombPot.interval) }} · {{ item.bombPot.blinds }} BB</small>
+            <small>默认比赛带入 {{ item.totalChips }} · 输光自动补到 {{ item.minBuyIn }}（罚金优先，差额从钱包追加）</small></span>
           <label class="row-buy-in">比赛带入<input v-model.number="joinBuyIns[item.id]" type="number" :min="joinBuyIn(item).minimum" :max="joinBuyIn(item).maximum" step="1" :aria-invalid="!joinBuyIn(item).valid" :aria-describedby="`buy-in-${item.id}`" :disabled="!tableAvailability(item).available" /><small :id="`buy-in-${item.id}`" :class="{ invalid: !joinBuyIn(item).valid }">{{ joinBuyIn(item).message || `比赛带入 ${joinBuyIn(item).minimum}–${joinBuyIn(item).maximum}` }}</small></label>
           <button :disabled="entryBlocked || !!tablesError || !joinBuyIn(item).valid || !tableAvailability(item).available" @click="join(item)">{{ tableAvailability(item).label }} <span v-if="tableAvailability(item).available" aria-hidden="true">→</span></button>
         </article>

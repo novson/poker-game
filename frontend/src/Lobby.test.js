@@ -100,7 +100,7 @@ it.each([true, false])('submits the selected animation and squid options (%s)', 
   root.querySelector('.create-submit').click()
   await settle()
   expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({
-    sevenTwoBB: enabled ? 2 : 0, runTwice: enabled, autoClose: enabled, enhancedAnimations: enabled, squidGame: enabled, squidMarkerCount: enabled ? 6 : null,
+    bombPot: null, sevenTwoBB: enabled ? 2 : 0, runTwice: enabled, autoClose: enabled, enhancedAnimations: enabled, squidGame: enabled, squidMarkerCount: enabled ? 6 : null,
     squidPenaltyBigBlinds: enabled ? 2 : null
   }))
 })
@@ -115,6 +115,67 @@ it('shows the price of 72 and lets a player decline before joining', async () =>
     root.querySelector('.table-row button').click()
     await settle()
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('3 BB（60）'))
+    expect(api.createAccount).not.toHaveBeenCalled()
+  } finally { confirm.mockRestore() }
+})
+
+it('defaults hand equity on in both AI modes and remembers the device preference', async () => {
+  await mount()
+  const toggle = () => root.querySelector('.equity-toggle input')
+  expect(toggle()).toBeNull()
+  root.querySelector('.create-mode button:last-child').click()
+  await settle()
+  expect(toggle().checked).toBe(true)
+  root.querySelector('.tournament-choice').click()
+  await settle()
+  expect(toggle().checked).toBe(true)
+  toggle().click()
+  await settle()
+  app.unmount()
+  await mount()
+  root.querySelector('.create-mode button:last-child').click()
+  await settle()
+  expect(toggle().checked).toBe(false)
+})
+
+it('keeps bomb pots off by default, configurable in cash games and unavailable for tournaments', async () => {
+  api.createAccount.mockResolvedValue({ accountId:'a', accountToken:'t', profile:{ nickname:'测试玩家', chips:10000 } })
+  api.activeAccountSeat.mockResolvedValue(null)
+  api.createTable.mockRejectedValue(new Error('测试结束'))
+  await mount()
+  const toggle = () => root.querySelector('.bomb-toggle input')
+  expect(toggle().checked).toBe(false)
+  toggle().click()
+  await settle()
+  const [frequency, amount] = root.querySelectorAll('.bomb-option select')
+  expect([frequency.value,amount.value]).toEqual(['10','5'])
+  frequency.value = '1'
+  frequency.dispatchEvent(new Event('change'))
+  amount.value = '3'
+  amount.dispatchEvent(new Event('change'))
+  root.querySelector('.create-submit').click()
+  await settle()
+  expect(api.createTable).toHaveBeenCalledWith(expect.objectContaining({ bombPot:{ interval:1, blinds:3 } }))
+  root.querySelector('.create-mode button:last-child').click()
+  await settle()
+  expect(toggle()).toBeTruthy()
+  root.querySelector('.tournament-choice').click()
+  await settle()
+  expect(toggle()).toBeNull()
+})
+
+it('discloses bomb stakes before a friend joins and combines them with the 72 notice', async () => {
+  api.listTables.mockResolvedValue([{ ...rules, id:'one', name:'好友桌', phase:'WAITING', playerCount:1,
+    maxPlayers:6, sevenTwoBB:2, bombPot:{ interval:5, blinds:3 } }])
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    await mount()
+    expect(root.querySelector('.table-row').textContent).toContain('每 5 手')
+    root.querySelector('.table-row button').click()
+    await settle()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm.mock.calls[0][0]).toContain('3 BB（60）')
+    expect(confirm.mock.calls[0][0]).toContain('72')
     expect(api.createAccount).not.toHaveBeenCalled()
   } finally { confirm.mockRestore() }
 })

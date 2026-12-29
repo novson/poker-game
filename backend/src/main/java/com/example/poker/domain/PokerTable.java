@@ -32,7 +32,7 @@ public final class PokerTable {
     private int antePot;
 
     public synchronized void configureTournament(Tournament.Format format) {
-        if (!privateTable || squidGame || !players.isEmpty() || startingChips != format.stack)
+        if (!privateTable || squidGame || bombPot != null || !players.isEmpty() || startingChips != format.stack)
             throw new IllegalStateException("锦标赛必须在专用私人桌入座前设置");
         tournament = new Tournament(format);
         if (format == Tournament.Format.MAIN_900) {
@@ -193,6 +193,7 @@ public final class PokerTable {
     private int currentTurnSeat = -1;
     private int pot;
     private int currentBet;
+    private UUID streetAggressor;
     private int minRaise;
     private long handNumber;
     private boolean chipSettlementPending;
@@ -225,6 +226,25 @@ public final class PokerTable {
     // A vote freezes the current street. The deck cursor never advances before consent.
     private boolean runTwice;
     private int sevenTwoBB;
+
+    public record BombPot(int interval, int blinds) {}
+    private BombPot bombPot;
+
+    public BombPot bombPot() { return bombPot; }
+
+    public boolean isBombHand() {
+        return bombPot != null && handNumber > 0 && handNumber % bombPot.interval() == 0;
+    }
+
+    public synchronized void configureBombPot(BombPot rule) {
+        if (!players.isEmpty()) throw new IllegalStateException("只能在入座前设置炸弹底池");
+        if (rule != null) {
+            if (isTournament()) throw new IllegalArgumentException("锦标赛不支持炸弹底池");
+            if (rule.interval() < 1 || rule.interval() > 100 || rule.blinds() < 1 || rule.blinds() > 10)
+                throw new IllegalArgumentException("炸弹底池间隔为 1–100 手，每人投入 1–10 BB");
+        }
+        bombPot = rule;
+    }
 
     public int sevenTwoBB() { return sevenTwoBB; }
 
@@ -855,6 +875,7 @@ public final class PokerTable {
         pot = 0;
         antePot = 0;
         currentBet = 0;
+        streetAggressor = null;
         minRaise = bigBlind;
         showdownWinnerIds.clear();
         revealedPlayerIds.clear();
@@ -877,10 +898,24 @@ public final class PokerTable {
             for (PlayerState player : active) player.addCard(deck.deal());
         }
 
+        if (isBombHand()) {
+            // Use individual hand bets so a short stack cannot win the entire pot.
+            int stake = bombPot.blinds() * bigBlind;
+            recordEvent("炸弹底池 · 每人 " + bombPot.blinds() + " BB");
+            for (var player : active) postForcedBet(player, stake, "炸弹前注");
+            players.forEach(PlayerState::resetStreet);
+            dealNextStreet();
+            message = "炸弹底池 · 每人 " + bombPot.blinds() + " BB · 翻牌";
+            // Even when everyone is all-in, a second run shares this flop.
+            if (activePlayers().size() < 2) advanceStreet();
+            else setCurrentTurnSeat(nextActionSeat(dealerSeat));
+            return;
+        }
+
         int smallBlindSeat = active.size() == 2 ? dealerSeat : nextActiveSeat(dealerSeat);
         int bigBlindSeat = nextActiveSeat(smallBlindSeat);
-        postBlind(playerAt(smallBlindSeat), smallBlind, "小盲");
-        postBlind(playerAt(bigBlindSeat), bigBlind, "大盲");
+        postForcedBet(playerAt(smallBlindSeat), smallBlind, "小盲");
+        postForcedBet(playerAt(bigBlindSeat), bigBlind, "大盲");
         previousBigBlindSeat = bigBlindSeat;
         currentBet = players.stream().mapToInt(PlayerState::streetBet).max().orElse(0);
         if (isTournament()) {
@@ -938,7 +973,11 @@ public final class PokerTable {
         }
 
         if (isTournament() && !player.ai() && !timedOut && type == ActionType.FOLD) tournament.fold();
-        if (currentBet > priorBet) player.form().raise();
+        if (currentBet > priorBet) {
+            player.form().raise();
+            if (!privateTable) streetAggressor = player.id();
+        }
+        if (!privateTable && player.status() == PlayerStatus.ALL_IN) player.form().markAllIn();
         if (type != ActionType.FOLD) voluntaryAiReveal = null;
         recordEvent((timedOut ? "超时自动 · " : "") + message);
         // Keep the action visible even if advancing the street replaces the table message.
@@ -1040,6 +1079,7 @@ public final class PokerTable {
     private void advanceStreet() {
         players.forEach(PlayerState::resetStreet);
         currentBet = 0;
+        streetAggressor = null;
         minRaise = bigBlind;
         if (phase == GamePhase.RIVER) {
             showdown(null);
@@ -1262,10 +1302,36 @@ public final class PokerTable {
         return new SevenTwo(winner.id(), winner.nickname(), total, Map.copyOf(payments));
     }
 
+    private HandValue turnValue(PlayerState player) {
+        var cards = new ArrayList<>(communityCards.subList(0, 4));
+        cards.addAll(player.holeCards());
+        return HandEvaluator.bestOf(cards);
+    }
+
+    private void recordFriendWins(PlayerState winner, List<UUID> contenders, boolean singleBoard) {
+        if (isBombHand()) winner.form().recordBombWin();
+        if (contenders.isEmpty()) {
+            // A walk in the big blind is not a steal. Never inspect hidden cards.
+            if (winner.id().equals(streetAggressor)) winner.form().recordSteal();
+        } else if (singleBoard) {
+            HandValue turn = turnValue(winner);
+            if (players.stream().anyMatch(p -> p != winner && contenders.contains(p.id())
+                    && turnValue(p).compareTo(turn) > 0)) winner.form().recordRiverWin();
+        }
+    }
+
     private void finishHand(Integer runoutFrom, List<UUID> contenders, List<PotAward> awards,
                             List<List<String>> boards, PlayerState mainWinner) {
+        if (!privateTable) {
+            // Capture poker winnings before squid payments, 72 transfers and chip plans.
+            for (var p : players) {
+                if (p.holeCards().size() == 2) p.form().finishFriendHand(handNet(p));
+            }
+            if (mainWinner != null) recordFriendWins(mainWinner, contenders, boards.isEmpty());
+        }
         if (mainWinner != null) grantSquidMarker(mainWinner);
         SevenTwo sevenTwo = settleSevenTwo(mainWinner);
+        if (sevenTwo != null) mainWinner.form().recordSevenTwo();
         reviewParticipants.clear();
         // Eliminated tournament spectators still get the public action log.
         players.stream().filter(player -> player.holeCards().size() == 2 || (isTournament() && !player.ai()))
@@ -1335,6 +1401,7 @@ public final class PokerTable {
                 .toList();
         squidIds.clear();
         squidIds.addAll(squids.stream().map(PlayerState::id).toList());
+        if (!privateTable) squids.forEach(p -> p.form().recordSquid());
         squidDebt.clear();
         squidObligations.clear();
         // 新一轮赔付判定开始：上一轮的罚金快照作废，
@@ -1512,8 +1579,8 @@ public final class PokerTable {
         turnStartedAt = seat < 0 ? null : clock.instant();
     }
 
-    private void postBlind(PlayerState player, int blind, String label) {
-        int paid = player.pay(Math.min(player.chips(), blind));
+    private void postForcedBet(PlayerState player, int amount, String label) {
+        int paid = player.pay(Math.min(player.chips(), amount));
         pot += paid;
         recordEvent(player.nickname() + " " + label + " " + paid);
     }

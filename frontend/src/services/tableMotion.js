@@ -1,6 +1,6 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { currentAwards, poolName } from './payout'
-import { collectBetFlights } from './tableEffects'
+import { streetMovement } from './chipPile'
 
 // Snapshot only public transitions. No replay on initial load or a restored connection.
 function frame({ table, connected }) {
@@ -8,7 +8,7 @@ function frame({ table, connected }) {
   return {
     id: table.id, hand: table.handNumber, phase: table.phase, board: table.communityCards.length,
     players: table.players.map(p => ({
-      id: p.id, seat: p.seat, dealer: p.dealer, status: p.status, handBet: p.handBet,
+      id: p.id, seat: p.seat, dealer: p.dealer, status: p.status, handBet: p.handBet, streetBet: p.streetBet,
       winner: p.winner, markers: p.squidMarkers || 0, count: p.cards.length,
       visible: p.cards.some(card => card !== '??')
     }))
@@ -66,15 +66,26 @@ export function useTableMotion(props, stage) {
       { transform: rest }
     ], duration, delay)
   }
-  function trail(layer, from, to, amount, delay, label = '') {
+  function trail(layer, from, to, kind, amount, delay, label = '') {
     const origin = center(layer)
-    trails.value.push({ id: ++serial, amount, label, style: {
-      left: 'calc(50% + ' + (from.x - origin.x) + 'px)',
-      top: 'calc(50% + ' + (from.y - origin.y) + 'px)',
-      '--tx': (to.x - from.x) + 'px', '--ty': (to.y - from.y) + 'px', '--lag': delay + 'ms'
+    const scale = layer.getBoundingClientRect().width / layer.offsetWidth || 1
+    trails.value.push({ id: ++serial, kind, amount, label, style: {
+      left: 'calc(50% + ' + (from.x - origin.x) / scale + 'px)',
+      top: 'calc(50% + ' + (from.y - origin.y) / scale + 'px)',
+      '--tx': (to.x - from.x) / scale + 'px', '--ty': (to.y - from.y) / scale + 'px', '--lag': delay + 'ms'
     } })
   }
   function removeTrail(id) { trails.value = trails.value.filter(t => t.id !== id) }
+
+  // Read the actual bet locations before Vue removes them at a street change.
+  const betOrigins = new Map()
+  watch(() => [props.table.phase, ...props.table.players.map(p => p.streetBet)], () => {
+    betOrigins.clear()
+    if (!props.table.enhancedAnimations) return
+    for (const node of stage.value?.querySelectorAll('[data-bettor]') ?? []) {
+      betOrigins.set(node.dataset.bettor, center(node))
+    }
+  })
 
   watch(() => frame(props), (now, prev) => {
     if (!now || !prev || now.id !== prev.id || document.hidden ||
@@ -94,8 +105,9 @@ export function useTableMotion(props, stage) {
     const order = dealOrder(now.players)
     const pot = root.querySelector('.pot')
     const hub = center(pot)
+    const pile = center(root.querySelector('.board-summary .chip-pile') || pot)
     const layer = root.querySelector('.motion-layer')
-    const bets = collectBetFlights(new Map(prev.players.map(p => [p.id, p.handBet])), now.players, fresh)
+    let collecting = false
     const board = root.querySelectorAll('.community-cards .playing-card')
     const first = fresh ? 0 : prev.board
     const boardDelay = i => (i - first) * 105
@@ -113,7 +125,6 @@ export function useTableMotion(props, stage) {
       const origin = i < 3 ? { x: hub.x, y: hub.y - 28 } : { x: hub.x + 35, y: hub.y - 8 }
       flip(board[i], origin, boardDelay(i), boardDuration(i))
     }
-    if (bets.flights.length) play(pot, [{ scale: 1 }, { scale: 1.13 }, { scale: 1 }], 310, 390)
     for (const p of now.players) {
       const seat = root.querySelector('[data-avatar="' + p.id + '"]')?.closest('.seat')
       if (!seat) continue
@@ -139,23 +150,37 @@ export function useTableMotion(props, stage) {
         play(chip, [{ boxShadow: '0 0 0 0 #ff8b4f', scale: 1.08 },
           { boxShadow: '0 0 0 18px #ff542000', scale: 1 }], 730)
       }
-      const bet = bets.flights.find(b => b.playerId === p.id)
-      if (bet) trail(layer, center(chip), hub, bet.amount, fresh ? 140 : 0)
+      if (ended || (now.phase !== 'SHOWDOWN' && now.phase !== 'WAITING')) {
+        const { push, collect } = streetMovement(fresh ? null : old, p, ended)
+        const target = seat.querySelector('.bet-chip')
+        if (push && target) {
+          const delay = fresh ? 140 : 0
+          trail(layer, center(chip), center(target), 'push', push, delay, '+' + push)
+          play(target, [{ opacity:.2 }, { opacity:1 }], 200, delay + 120)
+        }
+        if (collect) {
+          const from = !fresh && old?.streetBet && betOrigins.get(p.id)
+          trail(layer, from || center(chip), pile, 'collect', collect, fresh ? 140 : 0, from ? '' : '+' + collect)
+          collecting = true
+        }
+      }
       if (!ended) continue
       const payments = awards.filter(a => a.playerId === p.id)
       const start = wait + 510
       for (const award of payments) {
-        trail(layer, hub, center(chip), null, start + award.pool * 410 + (award.run === 2 ? 580 : 0), poolName(award) + ' +' + award.amount)
+        const delay = start + award.pool * 410 + (award.run === 2 ? 580 : 0)
+        trail(layer, pile, center(chip), 'payout', award.amount, delay, poolName(award) + ' +' + award.amount)
       }
       if (p.winner) {
         const delay = start + (payments[0]?.pool || 0) * 410
-        if (!awards.length) trail(layer, hub, center(chip), null, delay)
+        if (!awards.length) trail(layer, pile, center(chip), 'payout', null, delay, '获胜')
         play(seat.querySelector('.winner-badge'), [{ scale: 0 }, { scale: 1.65 }, { scale: 1 }], 490, delay + 370)
         if (p.markers > (old?.markers || 0)) {
           play(seat.querySelector('.squid-marker-badge'), [{ scale: .4 }, { scale: 1.55 }, { scale: 1 }], 460, delay + 650)
         }
       }
     }
+    if (collecting) play(pot, [{ scale: 1 }, { scale: 1.13 }, { scale: 1 }], 310, 390)
   }, { flush: 'post' })
   onBeforeUnmount(reset)
   return { trails, removeTrail, focusedPool }

@@ -50,7 +50,7 @@ class SqliteRecoveryTest {
     void sevenTwoTermsArePublicBeforeJoiningAndSurviveRestart() {
         var service = tables(open());
         var host = service.create("Friends", "Alice", null, null, 6, false, 0, null,
-                true, 6, 2, null, true, null, true, true, null, 3);
+                true, 6, 2, null, true, null, true, true, null, 3, null);
         var restored = tables(open());
         var summary = restored.list().get(0);
         assertThat(summary.sevenTwoBB()).isEqualTo(3);
@@ -59,6 +59,24 @@ class SqliteRecoveryTest {
         assertThat(view.sevenTwoBB()).isEqualTo(3);
         assertThat(view.runTwice()).isTrue();
         assertThat(view.squid()).isNotNull();
+    }
+
+    @Test
+    void bombPotConfigurationAndFlopSurviveRestartWithoutASecondDebit() {
+        var service = tables(open());
+        var rule = new com.example.poker.domain.PokerTable.BombPot(1, 5);
+        var host = service.create("Friends", "Alice", null, null, 6, false, 0, null,
+                false, null, null, null, true, null, true, true, null, 0, rule);
+        var id = host.table().id();
+        assertThat(service.list().get(0).bombPot()).isEqualTo(rule);
+        var guest = service.join(id, "Bob");
+        var flop = service.start(id, host.playerId(), host.reconnectToken());
+        var restored = tables(open()).get(id, guest.playerId(), guest.reconnectToken());
+        assertThat(restored.bombHand()).isTrue();
+        assertThat(restored.bombPot()).isEqualTo(rule);
+        assertThat(restored.communityCards()).isEqualTo(flop.communityCards());
+        assertThat(restored.pot()).isEqualTo(10 * restored.bigBlind());
+        assertThat(restored.players()).allMatch(p -> p.streetBet() == 0 && p.handBet() == 5 * restored.bigBlind());
     }
 
     @Test
@@ -83,6 +101,10 @@ class SqliteRecoveryTest {
         assertThat(end.lastHand().boards()).hasSize(2);
         var again = tables(open()).get(id, a.playerId(), a.reconnectToken());
         assertThat(again.lastHand()).isEqualTo(end.lastHand());
+        assertThat(again.players()).allSatisfy(p -> {
+            assertThat(p.honors().allIns()).isOne();
+            assertThat(p.honors().rivers()).isZero();
+        });
         assertThat(again.runVote()).isNull();
     }
 
