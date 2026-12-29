@@ -80,6 +80,10 @@ export function useRiver(table, online) {
       if (now.phase === 'SHOWDOWN' && old.phase !== 'SHOWDOWN') celebrate()
       return
     }
+    // Showdown clears the live pot. Only use the review for this hand.
+    const pot = now.phase === 'SHOWDOWN' && now.lastHand?.handNumber === now.handNumber
+      ? now.lastHand.pot : now.pot
+    if (!(now.bigBlind > 0 && pot >= 40 * now.bigBlind)) return
     before = old
     const first = old.communityCards.length
     const shown = duelPlayers(now)

@@ -722,6 +722,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 ### 前端重要约定
 
 - **手牌胜率**在 AI 私人桌与 AI 锦标赛默认勾选。建桌和局内设置共享本机偏好 `poker.showEquity`，不写入牌桌快照。仅显示本人的估算值。弃牌、局间、断线、暂停、快进及发牌揭晓期间隐藏，全押对决继续使用独立的 EquityPanel。
+- `services/river.js` 仅在底池达到 40 BB 时播放增强河牌动画。进入河牌街用实时 pot，直接摊牌用同手 lastHand.pot，沿用本手 bigBlind。
 - `services/handEquity.js` 仅根据本人两张底牌、可见公共牌及 ACTIVE / ALL_IN 对手数量计算。单挑河牌枚举 990 种组合，其余情况在本机做 4000 次随机范围模拟，平局按份额计算。对手真实底牌、烧牌与未发公共牌不得参与。普通 AI 桌轮到本人后优先使用当前版本的策略胜率。
 - **响应式策略面板**仅在普通 AI 私人桌的对局中显示。只在真人行动时请求 `/advice`，锦标赛只在本地估算胜率，不提供行动建议。朋友桌调用 `/advice` 会 400。
 - **`currentTurn` 与服务端 `currentTurnSeat` 同步**：组件 watch `myTurn` 触发震动/声音；`handNumber` 变化时清空上局 `previousBets` 重新计筹码飞行。

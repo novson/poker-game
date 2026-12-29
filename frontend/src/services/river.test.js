@@ -6,8 +6,8 @@ import { useRiver, comebackWinner } from './river'
 const board = ['2♥','6♠','9♣','J♦','K♠']
 function snapshot(count) {
   const end = count === 5
-  return { id: 't', handNumber: 1, enhancedAnimations: true, phase: end ? 'SHOWDOWN' : 'TURN',
-    communityCards: board.slice(0,count), pot: end ? 0 : 40, lastHand: end ? { pot: 500 } : null,
+  return { id: 't', handNumber: 1, bigBlind: 10, enhancedAnimations: true, phase: end ? 'SHOWDOWN' : 'TURN',
+    communityCards: board.slice(0,count), pot: end ? 0 : 40, lastHand: end ? { handNumber: 1, pot: 500 } : null,
     players: [{ id:'a', cards:['K♥','Q♥'], chips:end ? 500 : 230, winner:end },
       { id:'b', cards:end ? ['J♠','T♠'] : ['??','??'], chips:end ? 0 : 230, winner:false }] }
 }
@@ -47,7 +47,7 @@ it('keeps all-in results out of the view until after the fifth card lands', asyn
   expect(river.comeback.value).toBe('a')
 })
 it('can skip without replaying on duplicate snapshots', async () => {
-  live.value = { ...snapshot(5), phase: 'RIVER' }
+  live.value = { ...snapshot(5), phase: 'RIVER', pot: 400 }
   await nextTick()
   expect(river.step.value).toBe('cover')
   river.finish()
@@ -72,7 +72,7 @@ it('bypasses classic tables and short action deadlines', async () => {
   expect(river.step.value).toBe('')
   live.value = snapshot(4)
   await nextTick()
-  live.value = { ...snapshot(5), phase:'RIVER', actionDeadline:Date.now()+3000 }
+  live.value = { ...snapshot(5), phase:'RIVER', pot:400, actionDeadline:Date.now()+3000 }
   await nextTick()
   expect(river.step.value).toBe('')
 })
@@ -153,7 +153,7 @@ it('skips folded-hand reveals, restores the final-table river and cancels it on 
   expect(river.display.value.phase).toBe('SHOWDOWN')
   live.value = { ...snapshot(4), handNumber:2, tournament:{ field:{finalTable:true} } }
   await nextTick()
-  live.value = { ...snapshot(5), handNumber:2, tournament:{ fastForward:false, field:{finalTable:true} } }
+  live.value = { ...snapshot(5), handNumber:2, lastHand:{ handNumber:2, pot:500 }, tournament:{ fastForward:false, field:{finalTable:true} } }
   await nextTick()
   expect(river.step.value).toBe('cover')
   live.value = { ...live.value, tournament:{ paused:true } }
@@ -183,3 +183,21 @@ it('reveals two boards in order, excluding the first river from the second equit
   expect(river.display.value.lastHand.boards).toEqual(end.lastHand.boards)
   expect(river.comeback.value).toBeNull()
 })
+
+it.each([['RIVER', 399, ''], ['RIVER', 400, 'cover'], ['SHOWDOWN', 399, ''], ['SHOWDOWN', 400, 'cover']])(
+  'uses the current hand pot at %s with %i chips for the 40 BB cutoff', async (phase, pot, expected) => {
+    const end = allIn(4)
+    end.phase = phase
+    if (phase === 'SHOWDOWN') {
+      end.lastHand.pot = pot
+      end.lastHand.awards[0].amount = pot
+    } else {
+      end.pot = pot
+      end.lastHand = { handNumber: 0, pot: 900 }
+    }
+    live.value = end
+    await nextTick()
+    expect(river.step.value).toBe(expected)
+    if (!expected) expect(river.display.value.communityCards).toEqual(board)
+  }
+)
