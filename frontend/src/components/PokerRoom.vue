@@ -32,7 +32,7 @@ import { callAmount as getCallAmount, canAllIn, canAutoStartNextHand, canStart a
 import { boardMotion, collectBetFlights, turnClock, winningCardState } from '../services/tableEffects'
 import { remainingUntil } from '../services/clock'
 import { seatsFromViewer, ringPosition } from '../services/tableView'
-import { roomLayout } from '../services/roomLayout'
+import { roomLayout, fitTableScene } from '../services/roomLayout'
 
 const props = defineProps({
   table: Object,
@@ -68,11 +68,22 @@ function preference(key, choices) {
 const theme = preference('poker.theme', themes)
 const face = preference('poker.face', faces)
 const portrait = preference('poker.portrait', portraits)
+const customRaiseExpanded = ref(false)
 const quickConfirm = preference('poker.quickConfirm', { direct:true, preview:true })
-function quickRaise(option) {
-  if (quickConfirm.value !== 'preview' || option.allIn) return act('RAISE', option.amount)
+// During a touch layout change a second tap can land on a newly placed
+// confirmation button. Keyboard users and an already open editor don't move.
+const settlingEditor = ref(false)
+let editorTimer
+function toggleEditor(event) {
+  clearTimeout(editorTimer)
+  customRaiseExpanded.value = !customRaiseExpanded.value
+  settlingEditor.value = customRaiseExpanded.value && event.pointerType === 'touch'
+  if (settlingEditor.value) editorTimer = setTimeout(() => { settlingEditor.value = false }, 320)
+}
+function quickRaise(option, event) {
+  if (!customRaiseExpanded.value && (quickConfirm.value !== 'preview' || option.allIn)) return act('RAISE', option.amount)
   raiseTo.value = option.amount
-  customRaiseExpanded.value = true
+  if (!customRaiseExpanded.value) toggleEditor(event)
 }
 const duelSeats = computed(() => {
   const { duel, privateTable, revealingOdds } = props.table
@@ -132,7 +143,6 @@ const rebuyEdited = ref(false)
 const autoNext = ref(localStorage.getItem('poker.autoNext') !== 'false')
 const autoCountdown = ref(0)
 const strategyExpanded = ref(false)
-const customRaiseExpanded = ref(false)
 const chipManagerOpen = ref(false)
 const soundPanelOpen = ref(false)
 const social = ref(null)
@@ -182,6 +192,9 @@ const me = computed(() => props.table.players.find(player => player.id === props
 const thinkingAi = computed(() => props.table.privateTable
   ? props.table.players.find(player => player.ai && player.currentTurn) : null)
 const myTurn = computed(() => me.value?.currentTurn)
+const actingPlayer = computed(() => !myTurn.value && props.connected && !props.riverStep &&
+  !props.table.runVote && !betweenHands.value && !tournament.value?.paused && !tournament.value?.fastForward
+  ? props.table.players.find(p => p.currentTurn && !p.ai) : null)
 // Reuse a result across version-only updates and bets. Never read a hidden AI hand.
 const rivals = computed(() => opponentCount(props.table.players, props.playerId))
 const equityKey = computed(() => {
@@ -200,6 +213,9 @@ watch([equityKey, () => myTurn.value && props.advice?.available ? props.advice.e
     else if (key !== oldKey) liveEquity.value = handEquity(me.value.cards, props.table.communityCards, rivals.value)
   }, { immediate:true })
 const callAmount = computed(() => getCallAmount(props.table, me.value))
+const callCost = computed(() => Math.min(callAmount.value, me.value?.chips ?? 0))
+const callLabel = computed(() => callAmount.value === 0 ? '过牌' :
+  callAmount.value >= me.value?.chips ? '全押跟注' : '跟注')
 const canStart = computed(() => getCanStart(props.table))
 const topUpWaiting = computed(() => playersNeedingTopUp(props.table)
   .map(player => player.nickname || '未知玩家'))
@@ -426,7 +442,7 @@ const quickRaises = computed(() => {
       : option)
 })
 
-watch([minRaiseTo, myTurn, () => props.table.phase, () => props.table.handNumber], ([minimum]) => {
+watch([minRaiseTo, myTurn, () => props.table.phase, () => props.table.handNumber, customAvailable], ([minimum]) => {
   customRaiseExpanded.value = false
   raiseTo.value = minimum
 }, { immediate: true })
@@ -543,6 +559,7 @@ watch([myTurn, () => props.table.lastHand?.handNumber], () => {
 
 const allInDialog = ref(null)
 const turnExpired = computed(() => Boolean(props.table.actionDeadline) && !actionClock.value.seconds)
+const actionLocked = computed(() => props.busy || !props.connected || turnExpired.value || !!props.riverStep)
 watch([myTurn, () => props.connected, () => props.table.version, turnExpired], () => {
   if (allInDialog.value?.open) allInDialog.value.close()
 })
@@ -687,15 +704,16 @@ onMounted(() => {
   stageObserver = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect
     const compact = window.matchMedia('(max-width: 700px)').matches
-    sceneLayout.value = roomLayout(width, height, compact)
-    // Allow scrolling for the keyboard, but keep the hero in view on short phones.
-    sceneZoom.value = compact ? Math.min(1, Math.max(.8, height / sceneLayout.value.sceneHeight)) : 1
+    const { layout, zoom } = fitTableScene(width, height, compact)
+    sceneLayout.value = layout
+    sceneZoom.value = zoom
   })
   stageObserver.observe(tableStage.value)
 })
 
 onBeforeUnmount(() => {
   clearAutoTimer()
+  clearTimeout(editorTimer)
   stageObserver?.disconnect()
   if (clockTimer) window.clearInterval(clockTimer)
   flightTimers.forEach(timer => window.clearTimeout(timer))
@@ -1044,7 +1062,8 @@ onBeforeUnmount(() => {
         <div v-for="seat in seats" :key="seat.actualSeat" class="seat" :style="ringPosition(table.maxPlayers, seat.position)" :class="[`seat-${seat.position}`, {
           empty: !seat.player,
           knocked: tournament?.places[seat.player?.id] > 1 && !seat.player?.cards.length,
-          active: seat.player?.currentTurn,
+          active: seat.player?.currentTurn && connected,
+          'time-low': seat.player?.currentTurn && actionClock.urgent,
           mine: seat.player?.id === playerId,
           winner: seat.player?.winner,
           'last-marker': table.squid?.markersRemaining === 1 && seat.player?.squidMarkers === 0 && seat.player.cards.length === 2,
@@ -1189,20 +1208,30 @@ onBeforeUnmount(() => {
         <div class="turn-glance-cards" aria-label="你的手牌">
           <PlayingCard v-for="(card, index) in me.cards" :key="index" :value="card" small />
         </div>
-        <span v-if="table.message && !riverStep" class="turn-last">{{ table.message }}</span>
-        <div class="turn-glance-stack"><small>你的筹码</small><strong>{{ me.chips }}</strong></div>
-        <div class="turn-glance-numbers"><span>底池 <strong>{{ table.pot }}</strong></span><span>跟注 <strong>{{ callAmount }}</strong></span></div>
+        <div class="turn-amount turn-glance-stack"><small>筹码</small><strong>{{ me.chips }}</strong></div>
+        <div class="turn-amount turn-pot"><small>底池</small><strong>{{ table.pot }}</strong></div>
+        <div class="turn-decision">
+          <small role="status">{{ !connected ? '重新连接中' : turnExpired ? '等待同步' : riverStep ? '揭牌中' : '轮到你' }}</small>
+          <strong>{{ callAmount ? callLabel + ' ' + callCost : '可以过牌' }}</strong>
+          <span v-if="table.message && !riverStep" class="last-action">{{ table.message }}</span>
+        </div>
         <div class="turn-glance-clock" :class="{ urgent: actionClock.urgent }" role="timer" :aria-label="`剩余行动时间 ${actionClock.seconds} 秒`">
           <strong>{{ actionClock.seconds || '…' }}</strong><small>{{ actionClock.seconds ? '秒' : '处理中' }}</small>
         </div>
       </div>
       <EquityPanel v-if="table.duel" :key="table.activeRun" :duel="table.duel" :viewer="playerId"
         :street="riverStep === 'face' ? '转牌' : table.phaseLabel" :run="table.activeRun" :revealing="table.revealingOdds" />
-      <div v-else class="status-copy">
-        <span class="status-kicker">{{ myTurn ? 'YOUR ACTION' : betweenHands ? 'TABLE STATUS' : 'LIVE ACTION' }}</span>
+      <div v-else-if="actingPlayer" class="status-copy waiting-turn">
+        <strong class="acting-player" role="status"><b>{{ actingPlayer.nickname }}</b> 行动中</strong>
+        <span>{{ waitingForNextHand ? '你已入座，本手旁观，下一局开始参与' : statusMessage }}</span>
+        <strong v-if="table.actionDeadline" class="waiting-clock" :class="{ urgent:actionClock.urgent }" role="timer">
+          {{ actionClock.seconds ? actionClock.seconds + ' 秒' : '处理中' }}
+        </strong>
+      </div>
+      <div v-else-if="!myTurn || tournament?.paused" class="status-copy">
+        <span class="status-kicker">{{ betweenHands ? 'TABLE STATUS' : 'LIVE ACTION' }}</span>
         <p>{{ tournament?.paused ? '比赛已暂停' : tournament?.fastForward && !betweenHands ? '已弃牌 · 正在快进到结算' : statusMessage }}</p>
         <small v-if="tournament?.paused">恢复后从当前进度继续</small>
-        <small v-else-if="myTurn">轮到你了 · {{ actionClock.seconds }} 秒 · 跟注额 {{ callAmount }}</small>
         <small v-else-if="tournament?.champion">本场已结束 · 点击排名查看精彩牌局</small>
         <small v-else-if="tournament?.fastForward && !betweenHands">其他桌同步结算中</small>
         <small v-else-if="thinkingAi" class="thinking-status" role="status">{{ thinkingAi.nickname }} 正在思考…</small>
@@ -1221,28 +1250,29 @@ onBeforeUnmount(() => {
       </div>
       <button v-if="soloWaitingSeat(table, playerId)" type="button" class="gold choose-ai"
         :disabled="busy" @click="emit('choose-ai')">改玩 AI 私人桌</button>
-      <div v-if="myTurn" :inert="!!riverStep" class="actions" :class="{ 'call-only': !customAvailable }" aria-label="牌局操作">
+      <div v-if="myTurn" :inert="!!riverStep" class="actions" @keydown.esc="customRaiseExpanded = false" :class="{ 'call-only': !customAvailable }" aria-label="牌局操作">
         <div class="time-track" :class="{ urgent: actionClock.urgent }" aria-hidden="true"><i :style="{ transform: 'scaleX(' + actionClock.progress + ')' }"></i></div>
-        <button class="danger action-fold" :class="{ recommended: advice?.recommendedAction === 'FOLD' }" :disabled="busy || !connected" @click="act('FOLD')">弃牌</button>
-        <button v-if="callAmount === 0" class="action-call" :class="{ recommended: advice?.recommendedAction === 'CHECK' }" :disabled="busy || !connected" @click="act('CHECK')">过牌</button>
-        <button v-else class="action-call" :class="{ recommended: ['CALL','ALL_IN'].includes(advice?.recommendedAction) }" :disabled="busy || !connected" @click="act(callAmount >= me.chips ? 'ALL_IN' : 'CALL')">{{ callAmount >= me.chips ? `全押跟注 ${me.chips}` : `跟注 ${callAmount}` }}</button>
-        <div v-if="quickRaises.length && customAvailable && !customRaiseExpanded" class="quick-raises">
-          <button v-for="option in quickRaises" :key="option.amount" :class="{ recommended: option.label === '建议' }" :disabled="busy || !connected" @click="quickRaise(option)">{{ option.label }} <strong>{{ option.amount }}</strong></button>
+        <button class="danger action-fold" :class="{ recommended: advice?.recommendedAction === 'FOLD' }" :disabled="actionLocked" @click="act('FOLD')">弃牌</button>
+        <button v-if="callAmount === 0" class="action-call" :class="{ recommended: advice?.recommendedAction === 'CHECK' }" :disabled="actionLocked" @click="act('CHECK')">过牌</button>
+        <button v-else class="action-call" :class="{ recommended: ['CALL','ALL_IN'].includes(advice?.recommendedAction) }" :disabled="actionLocked" @click="act(callAmount >= me.chips ? 'ALL_IN' : 'CALL')">{{ callLabel }} {{ callCost }}</button>
+        <div v-if="quickRaises.length && customAvailable" class="quick-raises" role="group" :aria-label="customRaiseExpanded ? '选择加注总额' : '快捷加注'">
+          <button v-for="option in quickRaises" :key="option.amount" :class="{ recommended: option.label === '建议', selected: customRaiseExpanded && raiseTo === option.amount }" :aria-pressed="customRaiseExpanded ? raiseTo === option.amount : undefined"
+            :disabled="actionLocked" @click="quickRaise(option, $event)">{{ option.label }} <strong>{{ option.amount }}</strong></button>
         </div>
-        <button v-if="customAvailable" class="custom-raise-toggle action-raise" :aria-expanded="customRaiseExpanded" type="button" :class="{ active: customRaiseExpanded }" @click="customRaiseExpanded = !customRaiseExpanded">{{ customRaiseExpanded ? '收起自定义' : '自定义加注' }}</button>
-        <button v-if="callAmount < me.chips && !customRaiseExpanded" class="all-in-button" :class="{ recommended: advice?.recommendedAction === 'ALL_IN' }" :disabled="busy || !connected || !allInAllowed" @click="act('ALL_IN')">全押 {{ me.chips }}</button>
-        <div v-if="customRaiseExpanded && customAvailable" class="raise-editor">
+        <button v-if="customAvailable" class="custom-raise-toggle action-raise" :disabled="actionLocked && !customRaiseExpanded" :aria-expanded="customRaiseExpanded" type="button" :class="{ active: customRaiseExpanded }" @click="toggleEditor">{{ customRaiseExpanded ? '返回' : '自定义加注' }}</button>
+        <button v-if="callAmount < me.chips && !customRaiseExpanded" class="all-in-button" :class="{ recommended: advice?.recommendedAction === 'ALL_IN' }" :disabled="actionLocked || !allInAllowed" @click="act('ALL_IN')">全押 {{ me.chips }}</button>
+        <div v-if="customRaiseExpanded && customAvailable" class="raise-editor" :inert="actionLocked">
           <div class="raise-slider">
             <button type="button" aria-label="减少一个大盲" :disabled="raiseTo <= minRaiseTo" @click="stepRaise(-1)">−</button>
-            <input v-model.number="raiseTo" type="range" :min="minRaiseTo" :max="maxTarget" step="1" aria-label="调整加注总额" />
+            <input v-model.number="raiseTo" type="range" :min="minRaiseTo" :max="maxTarget" step="1" aria-label="调整加注总额" :aria-valuetext="`加注至 ${raiseTo}，再投 ${payment}`" />
             <button type="button" aria-label="增加一个大盲" :disabled="raiseTo >= maxTarget" @click="stepRaise(1)">+</button>
           </div>
           <label class="raise-input">加注至 <input v-model.number="raiseTo" type="number" inputmode="numeric"
             :min="minRaiseTo" :max="maxTarget" step="1" :aria-invalid="!canRaise" /></label>
           <small v-if="canRaise">再投 {{ payment }} · 剩余 {{ me.chips - payment }}</small>
           <small v-else class="negative">请输入 {{ minRaiseTo }}–{{ maxTarget }} 的整数</small>
-          <button class="gold custom-raise-confirm" :disabled="busy || !connected || !canRaise || turnExpired"
-            @click="act('RAISE')">{{ raiseToIsAllIn ? '全押预览' : '确认加注' }}</button>
+          <button class="gold custom-raise-confirm" :disabled="actionLocked || !canRaise || settlingEditor"
+            @click="act('RAISE')">{{ raiseToIsAllIn ? '全押预览' : '确认加注' }}<strong v-if="canRaise">{{ raiseTo }}</strong></button>
         </div>
       </div>
       <button v-else-if="tournament?.champion" class="gold race-exit" @click="emit('settle-leave')" :disabled="busy || !connected">结束比赛</button>

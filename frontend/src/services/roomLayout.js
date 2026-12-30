@@ -7,3 +7,12 @@ export function roomLayout(width, height, compact) {
   const tableHeight = compact ? Math.min(tableWidth / 0.7, availableHeight) : tableWidth / 1.78
   return { tableWidth, tableHeight, sceneWidth: tableWidth + sideSpace, sceneHeight: tableHeight + verticalSpace }
 }
+
+// Give cards and seats their own space before scaling the scene to the stage.
+// With a soft keyboard, keep a scrollable minimum instead of shrinking to zero.
+export function fitTableScene(width, height, compact) {
+  const layout = roomLayout(Math.max(width, compact ? 320 : 800),
+    Math.max(height, compact ? 380 : 490), compact)
+  const fit = Math.min(1, width / layout.sceneWidth, height / layout.sceneHeight)
+  return { layout, zoom: Math.max(compact ? .55 : .4, fit) }
+}

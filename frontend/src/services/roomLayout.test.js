@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { roomLayout } from './roomLayout'
+import { roomLayout, fitTableScene } from './roomLayout'
 
 describe('room layout', () => {
   it('fits a six-seat scene between the header and action controls on small phones', () => {
@@ -21,3 +21,14 @@ describe('room layout', () => {
     expect(layout.sceneWidth).toBeLessThanOrEqual(1280)
   })
 })
+
+it.each([[320,238,true],[390,480,true],[414,546,true],[518,330,false],[844,216,false],[1280,650,false]])(
+  'fits the entire scene beside or above the action controls at %i x %i', (width,height,compact) => {
+    const { layout, zoom } = fitTableScene(width,height,compact)
+    expect(zoom).toBeGreaterThan(0)
+    expect(zoom).toBeLessThanOrEqual(1)
+    expect(layout.sceneHeight * zoom).toBeLessThanOrEqual(height + 1)
+    expect(layout.sceneWidth * zoom).toBeLessThanOrEqual(width + 1)
+    if (!compact) expect(layout.tableWidth).toBeGreaterThanOrEqual(600)
+  }
+)

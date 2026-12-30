@@ -814,3 +814,68 @@ it('withholds odds and candidate cards until the flip and keeps seat values alig
   expect(panel.querySelector('.outs').textContent).toContain('K♦K♠')
   expect(root.querySelector('.mine .duel-share').textContent).toEqual('4.5%')
 })
+
+it('shows the acting player, then the actual short call cost and clock for the viewer', async () => {
+  const table = reactive(tableWith([
+    seat('me','Alice',45,{ streetBet:10, cards:['K♠','K♥'] }),
+    seat('other','北辰',950,{ seat:1, currentTurn:true })
+  ], { phase:'FLOP', currentBet:120, actionDeadline:Date.now()+19000 }))
+  mountRoom(table)
+  expect(root.querySelector('.acting-player').textContent).toContain('北辰')
+  table.players[1].currentTurn = false
+  table.players[0].currentTurn = true
+  await nextTick()
+  expect(root.querySelector('.turn-glance').textContent).toContain('全押跟注 45')
+  expect(root.querySelector('.turn-glance-cards').children).toHaveLength(2)
+  expect(root.querySelector('.turn-glance-clock')).not.toBeNull()
+  expect(root.querySelector('.acting-player')).toBeNull()
+})
+
+it('only fills the editor when selecting a preset while editing, even in direct mode', async () => {
+  localStorage.setItem('poker.quickConfirm','direct')
+  mountRoom(tableWith([seat('me','Alice',1500,{ currentTurn:true, streetBet:10 })],
+    { phase:'TURN', currentBet:20, pot:100 }))
+  root.querySelector('.custom-raise-toggle').click()
+  await nextTick()
+  const quick = root.querySelectorAll('.quick-raises button')[1]
+  const target = Number(quick.querySelector('strong').textContent)
+  quick.click()
+  await nextTick()
+  expect(actions).toEqual([])
+  expect(root.querySelector('.custom-raise-confirm').textContent).toContain(String(target))
+  expect(root.querySelector('.raise-slider input').value).toBe(String(target))
+  root.querySelector('.custom-raise-confirm').click()
+  expect(actions).toEqual([{ type:'RAISE', raiseTo:target }])
+})
+
+it('prevents a second touch on a newly opened editor from confirming the minimum', async () => {
+  vi.useFakeTimers()
+  try {
+    mountRoom(tableWith([seat('me','Alice',1500,{ currentTurn:true })], { phase:'TURN', currentBet:20, pot:100 }))
+    const tap = new MouseEvent('click', { bubbles:true })
+    Object.defineProperty(tap, 'pointerType', { value:'touch' })
+    root.querySelector('.custom-raise-toggle').dispatchEvent(tap)
+    await nextTick()
+    const confirm = root.querySelector('.custom-raise-confirm')
+    expect(confirm.disabled).toBe(true)
+    confirm.click()
+    expect(actions).toEqual([])
+    await vi.advanceTimersByTimeAsync(350)
+    expect(confirm.disabled).toBe(false)
+  } finally { vi.useRealTimers() }
+})
+
+it('restores the legal call actions if a refresh removes raising rights', async () => {
+  const table = reactive(tableWith([seat('me','Alex',1000,{ currentTurn:true })],
+    { phase:'FLOP', currentBet:80, pot:300 }))
+  mountRoom(table)
+  root.querySelector('.custom-raise-toggle').click()
+  await nextTick()
+  table.players[0].canRaise = false
+  await nextTick()
+  expect(root.querySelector('.custom-raise-open')).toBeNull()
+  expect(root.querySelector('.raise-editor')).toBeNull()
+  expect(root.querySelector('.action-call').disabled).toBe(false)
+  expect(root.querySelector('.all-in-button').disabled).toBe(true)
+  expect(actions).toEqual([])
+})

@@ -6,3 +6,4 @@ import './style.css'
 createApp(App).mount('#app')
 
 import './components/tableFinish.css'
+import './components/turnControls.css'

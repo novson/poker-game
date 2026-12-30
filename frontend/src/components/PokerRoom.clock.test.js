@@ -121,3 +121,27 @@ describe('客户端时钟不准时的倒计时', () => {
     expect(clock.textContent).toContain('12')
   })
 })
+
+it('locks every bet during reconnect and after the server deadline', async () => {
+  vi.useFakeTimers()
+  const state = mountRoom(tableWith({
+    phase:'TURN', currentBet:80, pot:260, actionDeadline:Date.now()+4200,
+    players:[seat('me','Alice',1500,{ currentTurn:true }), seat('bob','Bob',1000)]
+  }))
+  const call = root.querySelector('.action-call')
+  expect(call.disabled).toBe(false)
+  expect(root.querySelector('.turn-glance-clock.urgent')).not.toBeNull()
+  root.querySelector('.custom-raise-toggle').click()
+  state.connected = false
+  await nextTick()
+  expect(root.querySelector('.turn-decision').textContent).toContain('重新连接中')
+  expect(call.disabled).toBe(true)
+  expect(root.querySelector('.custom-raise-confirm').disabled).toBe(true)
+  expect(root.querySelector('.quick-raises button').disabled).toBe(true)
+  state.connected = true
+  await nextTick()
+  expect(call.disabled).toBe(false)
+  await vi.advanceTimersByTimeAsync(4500)
+  expect(call.disabled).toBe(true)
+  expect(root.querySelector('.custom-raise-confirm').disabled).toBe(true)
+})

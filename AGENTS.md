@@ -64,6 +64,7 @@ frontend/                                Vue 3.5 + Vite 7
       EquityPanel.vue / RunBoards.vue    主池胜率、胜张与两次发牌的分轮展示
       TableMoment.vue / tableMoment.css  底池分档光效、结算庆祝与牌桌提示
       tableMotion.css / tableFinish.css  筹码轨迹、座位与结算布局
+      turnControls.css                   行动座位、计时、跟注与横竖屏加注栏
       ../assets/river-back.svg            升级版共用的本地牌背
     services/                            纯逻辑，以纯逻辑为主（★ 必须保证可单测）
       api.js                             fetch 封装：15s 超时、错误带 status + code
@@ -80,7 +81,7 @@ frontend/                                Vue 3.5 + Vite 7
       equity.js / showdown.js            争池者校验、公开牌胜率、胜张与牌力比较
       clock.js / river.js / payout.js    校时、河牌展示及派奖
       friendTitles.js                    朋友局称号门槛、并列榜与座位优先级
-      roomLayout.js                      牌桌自适应尺寸计算
+      roomLayout.js                      牌桌与座位的布局尺寸、可用空间缩放
       tableEffects.js                    boardMotion/turnClock/collectBetFlights/winningCardState
       cards.js                           displayRank（T → 10）
       audio.js                           VOICE_EMOTES + WebAudio 背景音乐
@@ -122,6 +123,9 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
   - AI/Advisor：`raiseTarget` 上限同样是 `streetBet + stack`（不是 −1），且**目标超过筹码时吸附到全押那一档**
     （不是停在「剩 1 枚」）；连全押都够不到最小加注时才返回 null。
   - 文案：自定义加注填满时按钮显示「全押预览」，再打开确认框；快捷加注被截断到全押档时标签改成「全押」。
+
+- 操作栏的跟注提示取欠注与可用桌上筹码的较小值。欠注仍由 callAmount 计算，不改合法性或底池比例。默认快捷按钮沿用本机 poker.quickConfirm 偏好。展开自定义加注后快捷档只填入本轮总额，确认前核对再投和剩余筹码。点「返回」可回到弃牌与跟注。触屏刚打开编辑器的 320 ms 内禁用确认，避免布局切换时连点误投。满额仍须通过全押确认框。断线、倒计时结束或揭牌时锁定提交。
+- 计时显示沿用服务端时钟和 turnClock，其他真人行动时显示昵称和剩余秒数。AI 继续使用思考提示。回归覆盖 PokerRoom.test.js、PokerRoom.clock.test.js 和 roomLayout.test.js。
 
 ### 3.3 金额模型（三层：钱包 ⊃ 比赛筹码 ⊃ 桌上）
 - **金币三层**（2026-11-29 起）：账号金币（钱包）⊃ 本场比赛筹码 ⊃ 桌上筹码。`PlayerState` 对应四组数：
@@ -1096,13 +1100,9 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 任何来源的 `TableView`（REST 返回、STOMP 触发的刷新、乐观更新）都要经 `applyTable()` → `shouldApplyTable()` 版本比对，否则迟到的旧响应会**覆盖**新状态。
 
 ### 13.9 移动端座位是绝对定位在牌桌外侧的
-**结构事实（一直成立）**：CSS 里 `.seat-1/2`、`.seat-4/5` 是绝对定位在牌桌**外侧**的，
-会往牌桌左右多探出（当前 `-31px`），这部分空间必须由 `roomLayout.sideSpace` 预留。
-`PokerRoom.vue` 用 `ResizeObserver` 的 `entry.contentRect` 算 `roomLayout(width, height, compact)`，
-而 **contentRect 不含 padding** —— 移动端 `.table-stage` 的左右 padding（当前 38px）不计入可用宽度，
-所以三处（`.table-stage` padding、`roomLayout.js` 的 compact `sideSpace`（当前 76）、座位外扩量）
-必须一起算，否则场景装不下座位探出量 → 牌桌被推出屏幕、底牌被 flex 压扁。
-改任一处都要重测 320/360/390/414 四个宽度。
+六人及以下的外侧座位会超出桌面轮廓。PokerRoom.vue 通过 ResizeObserver 读取 .table-stage 的 contentRect。最终生效的舞台内边距为 0，roomLayout.js 在紧凑布局预留 76px 横向空间。fitTableScene 先为手牌和座位留出布局尺寸，再按实际可用宽高缩放。软键盘挤压高度时保留滚动下限。旋转屏幕时 100dvh 可能晚于窗口边界更新，自己行动期间同时用窗口边界和 100dvh 限制房间高度。横屏宽度至少 520px 且高度不超过 540px 时，右侧留给自己的操作栏，舞台扣除同宽空间。手牌、筹码、底池、跟注和时间也在操作栏内显示。
+
+改动后在本地生产构建中验证 320/360/390/414 竖屏、568×320 与 844×390 横屏及桌面。普通与九人桌都要检查公共牌和手牌是否被遮挡，核对滑块、快捷金额、还可投入的筹码、全押二次确认与减少动态效果。真实接口测试仅使用隔离实例并遵守 §7.1。
 
 **历史（已回退，勿照抄）**：2026-12-15 曾在 `d963b87` 里把这三处一起改成
 「padding 4px + sideSpace 92 + 座位外扩 16px」，并加了 `roomLayout.test.js` 的回归用例。

@@ -1,0 +1,136 @@
+/* On rotation the viewport edges can update a frame before dvh does.
+   Bound the room by both so the stage never sizes to the old, taller screen. */
+.room-shell.has-turn-controls { position:absolute; inset:0; height:auto; max-height:100dvh; }
+
+/* Focus the acting seat without moving any card, badge or click target. */
+.room-shell.active-hand .seat.active .player-chip {
+  border-color:#ffdd8b;
+  background:linear-gradient(145deg,#3b3824,#11271e 85%);
+  box-shadow:0 0 0 2px #ffcf6545,0 0 18px #f5b93240,inset 0 1px #fff2;
+}
+.room-shell .seat.active.time-low .player-chip { border-color:#ff957c; box-shadow:0 0 0 2px #ed795644,0 0 14px #ff6c5438; }
+.room-shell .seat.active .player-name { color:#fff5d7; }
+.room-shell .seat.active .action-clock { background:#051e18; box-shadow:0 3px 10px #00140eb3; }
+.room-shell .seat.active .action-clock strong { font-weight:850; }
+.room-shell.active-hand .seat.empty { opacity:.55; }
+.room-shell.active-hand .seat:not(.active,.mine) .player-chip { border-color:#bcdacc30; }
+.room-shell .status-copy.waiting-turn {
+  display:grid; flex:1; min-width:0; padding:0; border:0; gap:3px 10px;
+  grid-template-columns:minmax(0,1fr) auto; align-items:center;
+}
+.acting-player { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--gold-1); white-space:nowrap; }
+.acting-player b,.waiting-turn > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.acting-player b { font-size:16px; color:var(--ink-1); }
+.waiting-turn > span { grid-column:1; color:var(--ink-3); font-size:12px; }
+.waiting-clock { grid-column:2; grid-row:1/3; color:var(--gold-1); font:800 18px var(--font-numeric); }
+.waiting-clock.urgent { color:#ffac98; }
+.room-shell .turn-controls .turn-glance {
+  display:grid; flex:0 1 410px; min-width:0; align-items:center; gap:10px;
+  grid-template-columns:auto auto auto minmax(80px,1fr) auto;
+}
+.room-shell .turn-controls .turn-glance-cards { display:flex; grid-row:auto; gap:0; }
+.turn-controls .turn-glance-cards .playing-card.small { width:32px; }
+.turn-controls .turn-glance-cards .playing-card + .playing-card { margin-left:-2px; transform:rotate(4deg); }
+.turn-amount,.turn-decision { display:grid; gap:2px; min-width:0; font-variant-numeric:tabular-nums; }
+.turn-glance .turn-amount small,.turn-decision small { font-size:11px; color:#a5c4ba; }
+.turn-glance .turn-amount strong { font:750 15px/1.2 var(--font-numeric); color:var(--ink-1); }
+.turn-decision { border-left:1px solid var(--line-mid); padding-left:12px; color:var(--gold-1); }
+.turn-decision small { color:#92ebc3; font-weight:750; }
+.turn-decision strong { font-size:16px; line-height:1.15; overflow-wrap:anywhere; }
+.turn-controls .turn-glance-clock { min-width:44px; border-color:#d1ac6159; background:#011a1580; }
+.turn-controls .turn-glance-clock.urgent { background:#532a22; border-color:var(--danger); }
+.turn-controls .turn-glance-clock strong { font-size:21px; }
+.turn-controls .action-call { background:linear-gradient(135deg,#277d5e,#165840); border-color:#81e4b0a8; }
+.turn-controls .actions .action-fold { background:#422724; color:#ffc4b8; }
+.turn-controls .quick-raises button.selected { color:#ffedbe; border-color:#e6bd70; background:#403729; }
+.turn-controls .custom-raise-confirm strong { margin-left:5px; font-variant-numeric:tabular-nums; }
+.room-shell .turn-controls .raise-slider button { min-height:44px; width:44px; }
+.turn-controls .raise-slider input[type=range] { height:44px; touch-action:pan-y; }
+.turn-controls .raise-slider input::-webkit-slider-thumb { transform:scale(1.35); }
+.turn-controls button { touch-action:manipulation; }
+.turn-controls :focus-visible { outline:2px solid #f9d892; outline-offset:2px; }
+.turn-controls .raise-input input { appearance:textfield; min-height:44px; }
+.turn-controls .raise-input input::-webkit-inner-spin-button { appearance:none; }
+@media (prefers-reduced-motion:reduce) {
+  .room-shell .time-track i,.room-shell .seat .action-clock { transition:none; animation:none; }
+}
+@media (min-width:1001px) and (min-height:541px) {
+  .room-shell .turn-controls .actions { grid-template-columns:repeat(3,minmax(76px,1fr)) auto; }
+  .room-shell .turn-controls .actions:not(.call-only) { grid-template-columns:1fr 1.25fr 2.65fr 1.35fr 1.25fr; }
+  .turn-controls .quick-raises { display:flex; gap:5px; }
+  .turn-controls .quick-raises button { flex:1; padding:4px; }
+  .room-shell.custom-raise-open .turn-controls .actions { grid-template-columns:1fr 1.25fr 3fr 1fr; }
+  .room-shell .turn-controls .raise-editor { grid-template-columns:minmax(160px,1fr) 145px auto minmax(132px,auto); }
+}
+@media (max-width:1000px), (max-height:540px) and (orientation:landscape) {
+  .room-shell.has-turn-controls .control-panel {
+    display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto;
+    align-content:center; padding:9px 10px calc(9px + env(safe-area-inset-bottom)); gap:8px;
+  }
+  .room-shell .turn-controls .turn-glance {
+    grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) minmax(82px,1.4fr) auto;
+    gap:7px; min-height:42px;
+  }
+  .turn-controls .turn-glance-cards .playing-card.small { width:27px; }
+  .turn-glance .turn-amount strong { font-size:14px; overflow-wrap:anywhere; }
+  .turn-decision { padding-left:8px; }
+  .turn-decision strong { font-size:14px; }
+  .room-shell .turn-controls .actions { width:100%; grid-template-columns:repeat(6,minmax(0,1fr)); gap:6px; }
+  .room-shell .turn-controls .actions button { min-height:44px; padding:3px 4px; line-height:1.2; font-size:13px; }
+  .room-shell .turn-controls .actions > button { grid-column:span 2; }
+  .room-shell .turn-controls .quick-raises { display:flex; grid-column:span 4; order:4; gap:5px; }
+  .room-shell .turn-controls .quick-raises button { flex:1; font-size:11px; font-variant-numeric:tabular-nums; }
+  .room-shell .turn-controls .quick-raises button strong { font-size:13px; }
+  .room-shell .turn-controls .actions .all-in-button { order:5; }
+  .room-shell .turn-controls .actions.call-only > button { grid-column:span 3; }
+  .room-shell .turn-controls .actions.call-only .all-in-button { grid-column:1/-1; }
+  .room-shell.custom-raise-open .turn-controls :is(.action-fold,.action-call) { display:none; }
+  .room-shell.custom-raise-open .turn-controls .quick-raises { order:1; }
+  .room-shell.custom-raise-open .turn-controls .custom-raise-toggle { order:2; }
+  .room-shell .turn-controls .raise-editor { grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:4px 10px; padding-top:2px; }
+  .room-shell .turn-controls .raise-slider { grid-column:1/-1; }
+  .room-shell .turn-controls .raise-slider button { font-size:22px; }
+  .room-shell .turn-controls .raise-input { margin:0; }
+  .room-shell .turn-controls .raise-input input { padding:6px; }
+  .room-shell .turn-controls .raise-editor small { grid-column:1/-1; grid-row:3; text-align:center; }
+  .room-shell .turn-controls .raise-editor .custom-raise-confirm { grid-column:2; grid-row:2; }
+}
+@media (max-width:360px) {
+  .room-shell.has-turn-controls .control-panel { padding-inline:7px; gap:5px; }
+  .room-shell .turn-controls .turn-glance { gap:5px; grid-template-columns:auto 1fr 1fr minmax(76px,1.45fr) auto; }
+  .turn-controls .turn-glance-cards .playing-card.small { width:24px; }
+  .turn-controls .turn-glance-clock { min-width:36px; }
+  .turn-glance .turn-amount strong,.turn-decision strong { font-size:12px; }
+  .turn-decision { padding-left:5px; }
+}
+/* Landscape phones use a right-hand control area, never an overlay on the felt. */
+@media (orientation:landscape) and (min-width:520px) and (max-height:540px) {
+  .room-shell.has-turn-controls { --rail:clamp(284px,40vw,380px); }
+  .room-shell.has-turn-controls .room-header { height:52px; padding-inline:12px; }
+  .room-shell.has-turn-controls .table-stage { margin-right:var(--rail); }
+  .room-shell.has-turn-controls .control-panel {
+    position:absolute; top:52px; bottom:0!important; right:0; width:var(--rail)!important; margin:0;
+    padding:7px max(9px,env(safe-area-inset-right)) max(7px,env(safe-area-inset-bottom)) 9px;
+    align-content:safe center; overflow-y:auto; border-radius:10px 0 0 0; gap:5px;
+  }
+  .room-shell.has-turn-controls .turn-glance { gap:5px; grid-template-columns:auto 1fr 1fr minmax(74px,1.45fr) auto; }
+  .turn-glance .turn-amount strong,.turn-decision strong { font-size:12px; }
+  .turn-controls .turn-glance-cards .playing-card.small { width:24px; }
+  .turn-controls .turn-glance-clock { min-width:35px; }
+  .turn-decision { padding-left:5px; }
+  .room-shell.has-turn-controls .squid-panel:not(.expanded) { width:calc(100% - var(--rail) - 6px); margin:0 0 3px 3px; }
+  .room-shell.has-turn-controls .squid-panel.expanded { z-index:65; max-height:65dvh; overflow:auto; }
+  .room-shell.has-turn-controls .social-dock { right:calc(var(--rail) + 4px); top:56px; }
+  .room-shell.has-turn-controls .strategy-panel { right:calc(var(--rail) + 50px); top:56px; bottom:auto; }
+  .room-shell.has-turn-controls .social-panel { max-width:calc(100vw - var(--rail) - 10px); max-height:calc(100dvh - 110px); overflow:auto; }
+  .room-shell.has-turn-controls .strategy-panel.expanded { right:6px; max-height:calc(100dvh - 62px); overflow:auto; }
+  .room-shell.has-turn-controls .squid-panel:not(.expanded) .squid-bar-stat { display:none; }
+  .room-shell.has-turn-controls .squid-panel:not(.expanded) .squid-bar { min-height:44px; padding-block:3px; }
+  .room-shell.has-turn-controls .connection-banner { margin-right:var(--rail); }
+}
+.room-shell .ring .seat.mine.active .action-clock { top:50%; right:-26px; }
+.room-shell .turn-controls .quick-raises button,.room-shell .turn-controls .custom-raise-confirm { overflow-wrap:anywhere; }
+.turn-decision .last-action { display:none; }
+@media (min-width:1150px) and (min-height:541px) {
+  .turn-decision .last-action { display:block; font-size:11px; color:var(--ink-3); white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+}
