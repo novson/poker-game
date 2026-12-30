@@ -1,7 +1,7 @@
 import { it, expect } from 'vitest'
 import { equity, duelPlayers, reversal, riverOptions } from './equity'
 
-const players = [{ id:'aa',cards:['A♣','A♥'] }, { id:'kk',cards:['K♣','K♥'] }]
+const players = [{ id:'aa',cards:['A♣','A♥'] }, { id:'kk',status:'ALL_IN',cards:['K♣','K♥'] }]
 const turn = ['3♦','5♠','7♥','T♦']
 
 it('samples a stable preflop estimate and enumerates every flop pair and river card', () => {
@@ -35,6 +35,7 @@ it('requires an explicit closed betting round and every contender to be public',
   const table = { handNumber:1, phase:'SHOWDOWN', communityCards:[...turn,'K♠'], lastHand,
     players:[...players,{ id:'fold',status:'FOLDED',cards:['4♣','9♥'] }] }
   expect(duelPlayers(table)).toEqual(players)
+  expect(duelPlayers({ ...table, players:players.map(p => ({ ...p, status:'ACTIVE' })) })).toBeNull()
   for (const patch of [{ runoutFrom:null },{ contenders:['aa','fold'] },{ contenders:['aa','gone'] },{ handNumber:0 }])
     expect(duelPlayers({ ...table,lastHand:{ ...lastHand,...patch } })).toBeNull()
   expect(duelPlayers({ ...table,phase:'TURN' })).toBeNull()
@@ -65,4 +66,19 @@ it('supports a nine-way all-in using only the 30 remaining river cards', () => {
   expect(result.total).toBe(30)
   expect(result.rows).toHaveLength(9)
   expect(result.rows.reduce((sum,row) => sum+row.percent,0)).toBeCloseTo(100)
+})
+
+it('lists only outright comeback cards and removes previously exposed run cards', () => {
+  expect(equity(players, turn).rows.map(r => r.outs)).toEqual([[], ['K♦','K♠']])
+  expect(equity(players, turn, ['K♦']).rows[1].outs).toEqual(['K♠'])
+  expect(equity(players, [...turn,'K♦']).rows.map(r => r.percent)).toEqual([0,100])
+  expect(equity(players, ['A♠','K♠','Q♠','J♠','T♠']).rows.map(r => r.percent)).toEqual([50,50])
+})
+
+it('rejects invalid second runs, mismatched shared streets and repeated cards', () => {
+  const first = [...turn,'K♠']
+  for (const second of [first, [...turn,'??'], [...turn,'A♥'], ['8♦',...turn.slice(1),'9♦']]) {
+    expect(duelPlayers({ phase:'SHOWDOWN', players, communityCards:first, handNumber:1,
+      lastHand:{ handNumber:1, runoutFrom:4, contenders:['aa','kk'], boards:[first,second] } })).toBeNull()
+  }
 })

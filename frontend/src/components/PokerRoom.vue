@@ -74,6 +74,11 @@ function quickRaise(option) {
   raiseTo.value = option.amount
   customRaiseExpanded.value = true
 }
+const duelSeats = computed(() => {
+  const { duel, privateTable, revealingOdds } = props.table
+  if (!duel || privateTable || revealingOdds) return new Map()
+  return new Map(duel.rows.map(row => [row.id, row.percent.toFixed(1) + '%']))
+})
 const reversalBadge = computed(() => reversal(props.table, props.comeback))
 const ownPayout = computed(() => payoutSummary(props.table, me.value))
 const runs = computed(() => props.table.runBoards || (props.table.phase === 'SHOWDOWN' &&
@@ -974,7 +979,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="table-scene" :inert="tournament?.paused" :class="{ ring }" :style="{ zoom: sceneZoom, width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
       <div class="poker-table" :data-heat="heat" :class="{ enhanced: table.enhancedAnimations, 'short-table': sceneLayout.tableHeight < 370,
-        'major-pot': (settledPot ?? table.pot) >= 20 * table.bigBlind, 'river-focus': riverStep && riverStep !== 'runout' }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
+        'duel-live': table.duel && !table.privateTable, 'major-pot': (settledPot ?? table.pot) >= 20 * table.bigBlind, 'river-focus': riverStep && riverStep !== 'runout' }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
         <TableMoment v-if="table.enhancedAnimations && connected && !tournament?.fastForward && !tournament?.paused" :table="table" :heat="heat" :layout="sceneLayout"
           :shock="['one','rare'].includes(reversalBadge?.tier)" />
         <div class="felt-copy">
@@ -1113,7 +1118,11 @@ onBeforeUnmount(() => {
                 aria-label="本轮鱿鱼">鱿鱼</span>
               <strong class="player-name">{{ seat.player.nickname }}</strong>
               <span v-if="seat.player.status === 'FOLDED'" class="player-state">已弃牌</span>
-              <small class="player-stack" :title="`比赛备用 ${seat.player.reserveChips} · 累计带入 ${seat.player.buyIn}`"><span aria-hidden="true">◉</span>{{ tournament?.places[seat.player.id] > 1 ? '第 ' + tournament.places[seat.player.id] + ' 名' : seat.player.chips }}</small>
+              <small v-if="duelSeats.has(seat.player.id)" class="player-stack duel-share"
+                :aria-label="(table.duel.complete ? '主池份额 ' : '主池胜率 ') + duelSeats.get(seat.player.id)">
+                {{ duelSeats.get(seat.player.id) }}
+              </small>
+              <small v-else class="player-stack" :title="`比赛备用 ${seat.player.reserveChips} · 累计带入 ${seat.player.buyIn}`"><span aria-hidden="true">◉</span>{{ tournament?.places[seat.player.id] > 1 ? '第 ' + tournament.places[seat.player.id] + ' 名' : seat.player.chips }}</small>
             </div>
             <span v-if="reactions.get(seat.player.id)?.text" class="seat-speech"
               :key="reactions.get(seat.player.id).key" role="status">{{ reactions.get(seat.player.id).text }}</span>
@@ -1187,8 +1196,8 @@ onBeforeUnmount(() => {
           <strong>{{ actionClock.seconds || '…' }}</strong><small>{{ actionClock.seconds ? '秒' : '处理中' }}</small>
         </div>
       </div>
-      <EquityPanel v-if="table.duel" :duel="table.duel" :viewer="playerId"
-        :street="riverStep === 'face' ? '转牌' : table.phaseLabel" />
+      <EquityPanel v-if="table.duel" :key="table.activeRun" :duel="table.duel" :viewer="playerId"
+        :street="riverStep === 'face' ? '转牌' : table.phaseLabel" :run="table.activeRun" :revealing="table.revealingOdds" />
       <div v-else class="status-copy">
         <span class="status-kicker">{{ myTurn ? 'YOUR ACTION' : betweenHands ? 'TABLE STATUS' : 'LIVE ACTION' }}</span>
         <p>{{ tournament?.paused ? '比赛已暂停' : tournament?.fastForward && !betweenHands ? '已弃牌 · 正在快进到结算' : statusMessage }}</p>

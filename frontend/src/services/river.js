@@ -5,6 +5,21 @@ import { bestHand } from './showdown'
 import { presentation } from './payout'
 import { duelPlayers, equity } from './equity'
 
+// A single-board friend review can include uncalled chips in pot. Double
+// boards already deduct them. Use the paid pools exactly once in both cases.
+function contestedPot(table) {
+  const hand = table.lastHand
+  if (table.phase !== 'SHOWDOWN') return table.pot
+  if (hand?.handNumber !== table.handNumber) return 0
+  if (!hand.awards?.length) return hand.runoutFrom == null ? hand.pot : 0
+  return hand.awards.reduce((sum,a) => a.refund ? sum : sum + a.amount, 0)
+}
+
+function duelKey(table, players) {
+  return JSON.stringify([table.lastHand.runoutFrom, table.communityCards, table.lastHand.boards,
+    players.map(p => [p.id, p.cards])])
+}
+
 function turnScore(board, player) {
   return bestHand([...board.slice(0, 4), ...player.cards])?.value
 }
@@ -37,6 +52,8 @@ export function useRiver(table, online) {
   const run = ref(0)
   const comeback = ref(null)
   const duel = ref(null)
+  const revealing = ref(false)
+  let key
   const timers = new Set()
   const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
   let before
@@ -52,6 +69,8 @@ export function useRiver(table, online) {
     run.value = 0
     before = null
     duel.value = null
+    revealing.value = false
+    key = null
   }
   function celebrate() {
     comeback.value = comebackWinner(table.value)
@@ -72,7 +91,11 @@ export function useRiver(table, online) {
     }
     if (now.actionDeadline && remainingUntil(now.actionDeadline) < 5000) return clear()
     if (step.value) {
-      if (duel.value && now.phase !== 'SHOWDOWN') clear()
+      if (duel.value) {
+        const shown = duelPlayers(now)
+        if (!shown || duelKey(now, shown) !== key || contestedPot(now) < 40 * now.bigBlind ||
+            (now.showdownHoldUntil && remainingUntil(now.showdownHoldUntil) < 500)) clear()
+      }
       return
     }
     if (now.communityCards.length !== 5) return
@@ -80,47 +103,51 @@ export function useRiver(table, online) {
       if (now.phase === 'SHOWDOWN' && old.phase !== 'SHOWDOWN') celebrate()
       return
     }
-    // Showdown clears the live pot. Only use the review for this hand.
-    const pot = now.phase === 'SHOWDOWN' && now.lastHand?.handNumber === now.handNumber
-      ? now.lastHand.pot : now.pot
+    const pot = contestedPot(now)
     if (!(now.bigBlind > 0 && pot >= 40 * now.bigBlind)) return
     before = old
     const first = old.communityCards.length
     const shown = duelPlayers(now)
-    if (shown && shown.every(p => before.players.some(oldPlayer => oldPlayer.id === p.id))) {
-      // Start where betting closed, even if the previous poll missed a street.
-      const start = Math.max(first, now.lastHand.runoutFrom)
-      if (now.lastHand.boards?.length === 2) {
-        const boards = now.lastHand.boards
-        const lead = start === 0 ? 1800 : start === 3 ? 900 : 0
-        function play(index) {
-          run.value = index + 1
-          const dead = index ? boards[0].slice(start) : []
-          function show(n) {
-            count.value = n
-            step.value = n === 4 ? 'cover' : 'runout'
-            duel.value = equity(shown, boards[index].slice(0, n), dead)
-          }
-          show(start)
-          if (!start) after(900, () => show(3))
-          if (lead) after(lead, () => show(4))
-          after(lead + 1300, () => { step.value = 'face' })
-          after(lead + 2200, index ? finish : () => play(1))
+    if (now.phase === 'SHOWDOWN' && now.lastHand?.runoutFrom != null && !shown) return clear()
+    if (shown) {
+      const start = now.lastHand.runoutFrom
+      if (first > start || old.communityCards.some((c,i) => c !== now.communityCards[i]) ||
+          !shown.every(p => old.players.some(prev => prev.id === p.id))) return clear()
+      key = duelKey(now, shown)
+      const twice = now.lastHand.boards?.length === 2
+      const boards = twice ? now.lastHand.boards : [now.communityCards]
+      const streetMs = twice ? 900 : 1050
+      const lead = (start === 0 ? 2 : start === 3 ? 1 : 0) * streetMs
+      const duration = lead + (twice ? 2200 : 1780)
+      // Never extend the server's hold, even on a slow connection.
+      if (now.showdownHoldUntil) {
+        const budget = remainingUntil(now.showdownHoldUntil) - 500
+        if (budget < duration * boards.length) return clear()
+        after(budget, clear)
+      }
+      function play(index) {
+        run.value = twice ? index + 1 : 0
+        const dead = index ? boards[0].slice(start) : []
+        function show(n) {
+          count.value = n
+          step.value = n === 4 ? 'cover' : 'runout'
+          duel.value = equity(shown, boards[index].slice(0,n), dead)
+          // Wait for the last dealt card to turn face up before showing odds.
+          revealing.value = true
+          const opening = n === start && !index
+          const added = opening ? n - first : n === 3 ? 3 : 1
+          // tableMotion staggers a missed street by 105 ms per card.
+          const delay = Math.max(opening ? 320 : 260, (added - 1) * 105 + 260)
+          after(delay, () => { revealing.value = false })
         }
-        play(0)
-        return
+        show(start)
+        if (!start) after(streetMs, () => show(3))
+        if (lead) after(lead, () => show(4))
+        after(lead + 1300, () => { step.value = 'face' })
+        after(lead + 1460, () => { duel.value = equity(shown, boards[index], dead) })
+        after(duration, index + 1 < boards.length ? () => play(index + 1) : finish)
       }
-      function reveal(n) {
-        count.value = n
-        step.value = n === 4 ? 'cover' : 'runout'
-        duel.value = equity(shown, now.communityCards.slice(0,n))
-      }
-      reveal(start)
-      if (start === 0) after(1050, () => reveal(3))
-      const lead = start === 0 ? 2100 : start === 3 ? 1050 : 0
-      if (lead) after(lead, () => reveal(4))
-      after(lead + 1300, () => { step.value = 'face' })
-      after(lead + 1780, finish)
+      play(0)
       return
     }
     count.value = Math.min(4, first + 1)
@@ -149,13 +176,14 @@ export function useRiver(table, online) {
             return p.cards.length ? { ...prior, status:'FOLDED' } : prior
           return { ...prior, cards:now.players.find(current => current.id === p.id)?.cards ?? prior.cards }
         }), pots: [],
-        pot: now.lastHand?.pot ?? before.pot, actionDeadline: 0, currentBet: 0, lastAiAction: null
+        pot: contestedPot(now), actionDeadline: 0, currentBet: 0, lastAiAction: null
       } : {}),
       runVote: null,
       runBoards: boards,
       activeRun: run.value,
-      runAwards: boards ? now.lastHand.awards.filter(a => a.run && boards[a.run-1].length === 5) : [],
+      runAwards: boards ? (now.lastHand.awards ?? []).filter(a => a.run && (a.run < run.value || (a.run === run.value && duel.value.complete))) : [],
       duel: duel.value,
+      revealingOdds: revealing.value,
       phaseLabel: duel.value && step.value !== 'face' ? ({0:'翻牌前',3:'翻牌',4:'转牌'})[count.value]
         : step.value === 'runout' ? '发牌' : '河牌',
       message: step.value === 'runout' ? '依次揭晓公共牌' : '河牌揭晓',

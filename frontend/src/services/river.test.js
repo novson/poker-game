@@ -85,7 +85,9 @@ it('does not claim a reversal on a tie, a folded hand or concealed cards', () =>
 })
 
 function allIn(from = 0) {
-  return { ...snapshot(5), lastHand:{ handNumber:1, pot:500, contenders:['a','b'], runoutFrom:from,
+  const end = snapshot(5)
+  end.players[1].status = 'ALL_IN'
+  return { ...end, lastHand:{ handNumber:1, pot:500, contenders:['a','b'], runoutFrom:from,
     awards:[{ pool:0, playerId:'a', amount:500 }] } }
 }
 it('plays only exposed contenders and keeps the payouts hidden through the river flip', async () => {
@@ -201,3 +203,76 @@ it.each([['RIVER', 399, ''], ['RIVER', 400, 'cover'], ['SHOWDOWN', 399, ''], ['S
     if (!expected) expect(river.display.value.communityCards).toEqual(board)
   }
 )
+
+it('leaves time for settlement when the showdown arrives late', async () => {
+  live.value = { ...allIn(4), showdownHoldUntil:Date.now()+900 }
+  await nextTick()
+  expect(river.step.value).toBe('')
+})
+it('drops odds when a refreshed snapshot loses an exposed hand', async () => {
+  live.value = allIn(4)
+  await nextTick()
+  const next = allIn(4)
+  next.players[1].cards = ['??','??']
+  live.value = next
+  await nextTick()
+  expect(river.display.value.duel).toBeUndefined()
+})
+
+it.each([399,400])('counts contested side pots but never uncalled returns (%i)', async pot => {
+  const end = allIn(4)
+  end.lastHand.pot = pot + 200
+  end.lastHand.awards = [
+    { pool:0, playerId:'a', amount:300 },
+    { pool:1, playerId:'b', amount:pot-300 },
+    { pool:2, playerId:'b', amount:200, refund:true }
+  ]
+  live.value = end
+  await nextTick()
+  if (pot < 400) expect(river.step.value).toBe('')
+  else {
+    expect(river.display.value.pot).toBe(400)
+    expect(river.display.value.duel.rows).toHaveLength(2)
+    river.finish()
+    expect(river.display.value.lastHand.pot).toBe(600)
+  }
+})
+
+it('reveals the river result only after the face turns and before server payouts', async () => {
+  live.value = allIn(4)
+  await nextTick()
+  const row = () => river.display.value.duel.rows[0]
+  expect(row().outs).toContain('K♠')
+  expect(river.display.value.communityCards).toHaveLength(4)
+  await vi.advanceTimersByTimeAsync(1299)
+  expect(row().percent).toBeLessThan(100)
+  await vi.advanceTimersByTimeAsync(200)
+  expect(row()).toMatchObject({ percent:100, comeback:true })
+  expect(river.display.value.lastHand).toBeNull()
+})
+
+it.each([{ runVote:{} }, { actionDeadline:Date.now()+30000 }, { phase:'RIVER' }])(
+  'never shows a duel with a live decision %j', async patch => {
+    live.value = { ...allIn(4), ...patch }
+    await nextTick()
+    expect(river.display.value.duel).toBeFalsy()
+  }
+)
+
+it('does not guess the matched pot if a runout lacks its awards', async () => {
+  const end = allIn(4)
+  end.lastHand.awards = []
+  live.value = end
+  await nextTick()
+  expect(river.step.value).toBe('')
+})
+
+it('holds back turn percentages until all cards from a missed street have flipped', async () => {
+  live.value = snapshot(0)
+  await nextTick()
+  live.value = allIn(4)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(river.display.value.revealingOdds).toBe(true)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(river.display.value.revealingOdds).toBe(false)
+})

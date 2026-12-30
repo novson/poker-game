@@ -61,6 +61,9 @@ frontend/                                Vue 3.5 + Vite 7
       PokerRoom.vue                      ：牌桌、行动条、计时圆环、筹码飞行、AI/语音
       ChipStack.vue                      面值筹码堆与紧凑下注筹码
       PlayingCard.vue / cardDepth.css     牌面、牌背、光影与河牌翻转
+      EquityPanel.vue / RunBoards.vue    主池胜率、胜张与两次发牌的分轮展示
+      TableMoment.vue / tableMoment.css  底池分档光效、结算庆祝与牌桌提示
+      tableMotion.css / tableFinish.css  筹码轨迹、座位与结算布局
       ../assets/river-back.svg            升级版共用的本地牌背
     services/                            纯逻辑，以纯逻辑为主（★ 必须保证可单测）
       api.js                             fetch 封装：15s 超时、错误带 status + code
@@ -74,6 +77,7 @@ frontend/                                Vue 3.5 + Vite 7
       chipPile.js / tableMotion.js       面值拆分、逐街归池与派彩动效
       tableView.js                       seatsFromViewer（以自己座位为 12 点钟方向）
       wallet.js / aiProfile.js           钱包选择、奖金预览、AI 配置
+      equity.js / showdown.js            争池者校验、公开牌胜率、胜张与牌力比较
       clock.js / river.js / payout.js    校时、河牌展示及派奖
       friendTitles.js                    朋友局称号门槛、并列榜与座位优先级
       roomLayout.js                      牌桌自适应尺寸计算
@@ -295,6 +299,13 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 - `PokerRoom` 的升级版手牌、公共牌和跑两次的现场牌面使用 `PlayingCard` 的 spatial 模式。外层保留原牌位，内层将正反面分开。暗牌只创建牌背和投影，不能把点数、花色或未公开牌面放入 DOM。简洁版、复盘和行动栏仍用原牌面。
 - `tableMotion.js` 使用实际发牌位置和牌桌缩放比例，`cardMotion.js` 分别生成平移、转动和桌面投影。换手、断线和卸载沿用 reset 清理。遵循减少动态效果，重连、快进和暂停时不补播。
 - 河牌时序仍由 `river.js` 控制，底池不足 40 BB 时跳过增强河牌动画。CSS 的 cover 阶段 1300 ms，face 落桌 480 ms，双牌面逐次揭晓。保留跳过按钮与原倒计时，不能提前显示牌面和赢家。检查 cardMotion.test.js、river.test.js 和 PokerRoom.test.js。
+
+#### 朋友局全押对决
+
+- 原河牌动画和全押对决各有 40 BB 门槛。普通进入河牌街看本手实时 pot，仍有下注时不展示对决胜率。朋友局全押对决要求同手进入 SHOWDOWN、至少一名争池者为 ALL_IN、没有行动人、行动截止时间或待决投票。只有服务端 runOutBoard 能写入 lastHand.runoutFrom（0、3、4），标明下注结束的街次。至少两名 contenders 均须在座、未弃牌且底牌完整公开。仅有大额下注、全押未跟或河牌圈正常摊牌均不满足。
+- 用 awards 中所有非 refund 的金额相加计算有效总底池，含边池。单牌面朋友局的 lastHand.pot 可能含返还，双牌面已扣返还，不能再减一次。仅显示主池理论份额，平分按人数分摊，奇数筹码、边池和实际派彩由服务端决定。筹码和上手复盘保持原始数据。
+- 从锁定街次开始，仅使用已亮出的争池者底牌和本轮可见公共牌，翻牌前固定 4000 次模拟，翻牌、转牌枚举剩余组合。转牌实际牌力落后者仅统计能独赢主池的胜张，单挑最多列三张候选，河牌翻开后才显示逆转。第二轮只额外排除第一轮已经亮出的非共用牌。不得以未来牌、烧牌或弃牌者底牌修正概率。牌面冲突或公开信息不全时取消对决。
+- 不延长原 5 秒或 10 秒结果窗口。预计播完后不足 500 ms 则直接给结果。跳过、断线、切后台、换手、简洁版或减少动态效果均不补播。回归检查 equity.test.js、river.test.js、PokerRoom.test.js，覆盖 39.9 / 40 BB、未跟注返还、平分、多人、双牌面、翻面前隐藏胜率和下一手切换。
 
 #### 升级版的筹码堆
 
@@ -731,7 +742,7 @@ curl -X DELETE $B/api/admin/accounts/$ID -H "X-Admin-Token: $ADMIN"
 
 - **手牌胜率**在 AI 私人桌与 AI 锦标赛默认勾选。建桌和局内设置共享本机偏好 `poker.showEquity`，不写入牌桌快照。仅显示本人的估算值。弃牌、局间、断线、暂停、快进及发牌揭晓期间隐藏，全押对决继续使用独立的 EquityPanel。
 - 发牌时按玩家 ID 标记 PlayerView.dealer、smallBlind、bigBlind。双人局庄位兼小盲，炸弹手只显示庄位。旧快照沿用 dealerSeat，下一手补齐盲位。
-- `services/river.js` 仅在底池达到 40 BB 时播放增强河牌动画。进入河牌街用实时 pot，直接摊牌用同手 lastHand.pot，沿用本手 bigBlind。
+- `services/river.js` 仅在底池达到 40 BB 时播放增强河牌动画。进入河牌街用实时 pot，直接摊牌按同手非返还派彩合计，缺少派彩时跳过全押对决，普通河牌旧复盘回退到同手 lastHand.pot。沿用本手 bigBlind，朋友局全押对决还须满足上文的摊牌条件。
 - `services/handEquity.js` 仅根据本人两张底牌、可见公共牌及 ACTIVE / ALL_IN 对手数量计算。单挑河牌枚举 990 种组合，其余情况在本机做 4000 次随机范围模拟，平局按份额计算。对手真实底牌、烧牌与未发公共牌不得参与。普通 AI 桌轮到本人后优先使用当前版本的策略胜率。
 - **响应式策略面板**仅在普通 AI 私人桌的对局中显示。只在真人行动时请求 `/advice`，锦标赛只在本地估算胜率，不提供行动建议。朋友桌调用 `/advice` 会 400。
 - **`currentTurn` 与服务端 `currentTurnSeat` 同步**：组件 watch `myTurn` 触发震动/声音；`handNumber` 变化时清空上局 `previousBets` 重新计筹码飞行。
@@ -1004,7 +1015,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 
 **规则**（用户 2026-11-03 定稿）：
 
-- 单牌面单牌面单牌面唯一赢下**主池**的玩家拿 1 个鱿鱼标记；**主池平分不发**，**只赢边池不发**。
+- 单牌面唯一赢下**主池**的玩家拿 1 个鱿鱼标记；**主池平分不发**，**只赢边池不发**。
 - 标记可以**累计**（同一玩家多手连赢就多个）。
 - 标记发完后，**所有没有标记的人都是鱿鱼**，要给**每个有标记的玩家各 squidPenaltyBigBlinds BB**（AI 座位同样参与）。
 - 赔付筹码不足时**不允许开始下一局**，必须先结清赔付。

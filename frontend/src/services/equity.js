@@ -3,7 +3,7 @@ import { deck, encode, score } from './showdown'
 // Only the visible board and the contenders' exposed hole cards are dead cards.
 // In particular, never exclude the next street, burns or a folded viewer's hand.
 export function equity(players, board, dead = []) {
-  if (![0,3,4].includes(board.length) || players.length < 2 || players.length > 9 ||
+  if (![0,3,4,5].includes(board.length) || players.length < 2 || players.length > 9 ||
       players.some(p => p.status === 'FOLDED' || p.cards?.length !== 2)) return null
   const known = encode([...board, ...players.flatMap(p => p.cards), ...dead])
   if (!known) return null
@@ -15,6 +15,11 @@ export function equity(players, board, dead = []) {
   const points = players.map(() => 0)
   const wins = players.map(() => 0)
   const values = players.map(() => 0)
+  const outs = players.map(() => [])
+  // Compare made hands, not percentages. A strong draw can be the equity favourite.
+  const turn = board.length >= 4 ? hands.map(hand => score(hand.slice(0,6))) : []
+  const leader = Math.max(...turn)
+  const behind = turn.map(value => value < leader)
   let total = 0
   function evaluate() {
     let best = -1, tied = 0
@@ -28,7 +33,10 @@ export function equity(players, board, dead = []) {
     for (let i = 0; i < hands.length; i++) {
       if (values[i] !== best) continue
       points[i] += 1 / tied
-      if (tied === 1) wins[i]++
+      if (tied === 1) {
+        wins[i]++
+        if (board.length === 4 && behind[i]) outs[i].push(deck[remaining[0]])
+      }
     }
     total++
   }
@@ -37,7 +45,8 @@ export function equity(players, board, dead = []) {
     remaining[i] = remaining[j]
     remaining[j] = card
   }
-  if (!board.length) {
+  if (board.length === 5) evaluate()
+  else if (!board.length) {
     // Deterministic partial shuffles keep the estimate stable across refreshes.
     let seed = 0x6d2b79f5
     for (let trial = 0; trial < 4000; trial++) {
@@ -62,19 +71,32 @@ export function equity(players, board, dead = []) {
     }
   }
   return {
-    estimated: !board.length, total,
-    rows: players.map((p,i) => ({ id:p.id, name:p.nickname, percent:100 * points[i] / total, wins:wins[i] }))
+    estimated: !board.length, complete: board.length === 5, total,
+    rows: players.map((p,i) => ({
+      id:p.id, name:p.nickname, percent:100 * points[i] / total, wins:wins[i], outs:outs[i],
+      comeback:board.length === 5 && behind[i] && wins[i] === 1
+    }))
   }
 }
 
 export function duelPlayers(table) {
   const review = table.lastHand
-  if (table.phase !== 'SHOWDOWN' || review?.handNumber !== table.handNumber ||
+  // runoutFrom is set by runOutBoard only after betting closes with <2 active stacks.
+  if (table.phase !== 'SHOWDOWN' || table.runVote || table.actionDeadline ||
+      table.players.some(p => p.currentTurn) || table.communityCards.length !== 5 ||
+      review?.handNumber !== table.handNumber ||
       ![0,3,4].includes(review?.runoutFrom) || !Array.isArray(review.contenders)) return null
   const shown = table.players.filter(p => review.contenders.includes(p.id))
-  if (shown.length < 2 || shown.length !== review.contenders.length ||
+  if (!table.privateTable && !shown.some(p => p.status === 'ALL_IN')) return null
+  const boards = review.boards ?? []
+  const from = review.runoutFrom
+  if (!Array.isArray(boards) || (boards.length && (boards.length !== 2 ||
+      boards.some(board => !Array.isArray(board) || board.length !== 5) ||
+      boards[0].some((card,i) => card !== table.communityCards[i] || (i < from && boards[1][i] !== card))))) return null
+  if (shown.length < 2 || shown.length > 9 || shown.length !== review.contenders.length ||
+      new Set(shown.map(p => p.id)).size !== shown.length ||
       shown.some(p => p.status === 'FOLDED' || p.cards?.length !== 2) ||
-      !encode([...table.communityCards, ...shown.flatMap(p => p.cards)])) return null
+      !encode([...table.communityCards, ...shown.flatMap(p => p.cards), ...(boards[1]?.slice(from) ?? [])])) return null
   return shown
 }
 

@@ -792,3 +792,25 @@ it('keeps the old deck on classic double boards and in the hand review', async (
   expect(root.querySelectorAll('.poker-table .run-cards .card-rotor')).toHaveLength(10)
   expect(root.querySelector('.run-boards.review .card-rotor')).toBeNull()
 })
+
+it('withholds odds and candidate cards until the flip and keeps seat values aligned with the main pot', async () => {
+  const table = reactive(tableWith([
+    seat('me','Alex',0,{ status:'ALL_IN', cards:['K♣','K♥'] }),
+    seat('b','Bei',0,{ seat:1, status:'ALL_IN', cards:['A♣','A♥'] })
+  ], { phase:'TURN', phaseLabel:'转牌', enhancedAnimations:true, revealingOdds:true,
+    duel:{ total:44, rows:[
+      { id:'me', name:'Alex', percent:4.55, outs:['K♦','K♠'] },
+      { id:'b', name:'Bei', percent:95.45, outs:[] }
+    ] } }))
+  mountRoom(table)
+  const panel = root.querySelector('.equity-panel')
+  expect(panel.textContent).not.toContain('%')
+  expect(panel.querySelector('em')).toBeNull()
+  expect(root.querySelector('.duel-share')).toBeNull()
+  expect(panel.querySelector('b').style.transform).toBe('scaleX(0)')
+  table.revealingOdds = false
+  await nextTick()
+  expect(panel.textContent).toContain('转牌主池胜率')
+  expect(panel.querySelector('.outs').textContent).toContain('K♦K♠')
+  expect(root.querySelector('.mine .duel-share').textContent).toEqual('4.5%')
+})

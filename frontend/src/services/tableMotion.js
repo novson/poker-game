@@ -148,7 +148,7 @@ export function useTableMotion(props, stage) {
         }
         cards.forEach((card, i) => flip(card, source, (order.indexOf(p.id) + i * order.length) * 42, 390, zoom))
       } else if (p.visible && old && !old.visible) {
-        cards.forEach((card, i) => flip(card, null, wait + i * 75, 430, zoom))
+        cards.forEach((card, i) => flip(card, null, (props.table.duel ? 0 : wait) + i * 75, 430, zoom))
       }
       if (old && p.status !== old.status && p.status === 'FOLDED') {
         play(seat.querySelector('.hole-cards'), [{ translate: '0 0' }, { translate: '0 10px', rotate: '-9deg' },

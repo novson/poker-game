@@ -124,3 +124,27 @@
   to { opacity:0; transform:translate(0,0) scale(1) }
 }
 @keyframes foil-light { to { background-position:-40% 0 } }
+
+/* Keep the seat, card and skip hit boxes fixed as the felt darkens. */
+.duel-live .felt-copy {
+  border-radius:inherit; pointer-events:none;
+  background:radial-gradient(ellipse at 50% 48%,#83f7d319 5%,transparent 42%,#00161073 88%);
+}
+.duel-live .seat.empty { visibility:hidden; }
+.duel-live .seat:not(.folded) .hole-cards .card-front {
+  box-shadow:0 1px #fff7db,0 2px #ab8f5a,0 5px 7px #001d18ab,0 0 13px #ffd4814d;
+}
+.room-shell .duel-live .seat .player-stack.duel-share {
+  color:#ffce72; font-size:14px; font-weight:800; line-height:1; white-space:nowrap;
+}
+.room-shell .duel-live .seat.mine .player-stack.duel-share { color:#73efce; }
+.room-shell .duel-live .seat .player-stack.duel-share::before { display:none; }
+@media (max-width:760px), (max-height:620px) {
+  .room-shell .duel-live .seat .player-stack.duel-share { font-size:11px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .duel-live .felt-copy { animation:duel-light .4s ease-out; }
+  .duel-live .duel-share { animation:duel-lift .23s ease-out; }
+}
+@keyframes duel-light { from { opacity:0; } }
+@keyframes duel-lift { from { opacity:0; transform:perspective(160px) rotateX(-42deg) translateY(3px); } }
