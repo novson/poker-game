@@ -1,9 +1,19 @@
 <script setup>
 import { computed } from 'vue'
 import { chipPile } from '../services/chipPile'
+import { motionStacks, scatterPoint } from '../services/handFeel'
 
-const props = defineProps({ amount:Number, blind:Number, compact:Boolean })
-const stacks = computed(() => chipPile(props.amount, props.blind, props.compact))
+const props = defineProps({ amount:Number, blind:Number, compact:Boolean, moving:Boolean, move:String })
+const stacks = computed(() => props.moving
+  ? motionStacks(props.amount, props.blind, props.move)
+  : chipPile(props.amount, props.blind, props.compact))
+function flight(i) {
+  if (!props.moving) return null
+  if (props.move !== 'shove') return { '--trail-index':i, '--spread':i - (stacks.value.length-1)/2 }
+  const { x, y } = scatterPoint(i)
+  return { '--trail-index':i, '--scatter-x':x+'px', '--scatter-y':y+'px',
+    '--roll':(i%2 ? -1 : 1)*(7+i%9)+'deg', '--height':(i%6)*2+'px' }
+}
 const breakdown = computed(() => {
   const counts = new Map()
   for (const chip of stacks.value.flat()) counts.set(chip.face, (counts.get(chip.face) || 0) + chip.count)
@@ -14,7 +24,8 @@ const breakdown = computed(() => {
 <template>
   <span v-if="stacks.length" class="chip-pile" :class="{ compact }" :data-amount="amount"
     :title="compact ? undefined : breakdown" aria-hidden="true">
-    <span v-for="(column,i) in stacks" :key="i" class="pile-column">
+    <span v-for="(column,i) in stacks" :key="i" class="pile-column"
+      :style="flight(i)">
       <i v-for="(chip,n) in column" :key="n" :data-face="chip.face" :data-count="chip.count"
         :style="{ '--level': n }"></i>
     </span>
@@ -36,7 +47,7 @@ const breakdown = computed(() => {
   position:absolute; inset:0; translate:0 calc(-1 * var(--step) * var(--level));
   border-radius:50%;
   background:linear-gradient(145deg,#ffffff70,transparent 38%,#0002 78%,#fff3),
-    repeating-conic-gradient(from 12deg,var(--stripe) 0 15deg,var(--rim) 16deg 45deg);
+    repeating-conic-gradient(from calc(12deg + 17deg * var(--level)),var(--stripe) 0 15deg,var(--rim) 16deg 45deg);
   box-shadow:inset 0 0 0 .7px #ffffff8c,0 1px var(--edge),0 var(--step) var(--edge),
     0 calc(var(--step) + .9px) #080e14bf;
 }

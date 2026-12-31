@@ -16,3 +16,11 @@ export function fitTableScene(width, height, compact) {
   const fit = Math.min(1, width / layout.sceneWidth, height / layout.sceneHeight)
   return { layout, zoom: Math.max(compact ? .55 : .4, fit) }
 }
+
+// Anchor the felt to the space above a normal turn bar, including the safe area.
+// A taller raise editor, keyboard or settlement may still shrink the scene.
+export function stageHeight(available, footer, viewportWidth, safeBottom = 0) {
+  if (footer < 1) return available
+  const reserve = (viewportWidth <= 1000 ? 168 : 104) + safeBottom
+  return Math.min(available, Math.max(220, available + footer - reserve))
+}

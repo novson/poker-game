@@ -52,3 +52,44 @@ export function streetMovement(before, now, ended = false) {
   const push = Math.min(kept, paid)
   return { push, collect: Math.max(0, previous + paid - kept) }
 }
+
+// Use the same denominations as the centre pile for a large transfer, but
+// keep a single compact stack for routine bets and smaller returns.
+export function movingPile(amount, blind) {
+  return chipPile(amount, blind, !(blind > 0 && amount >= 8 * blind))
+}
+
+// Prefer the nameplate's inside edge. Full tables and split awards may
+// occupy it, so try the other side and the gaps just below the player too.
+export function payoutTarget(seat, scene, occupied = [], zoom = 1) {
+  const x = (seat.left + seat.right) / 2, y = (seat.top + seat.bottom) / 2
+  const sides = [seat.right + 60*zoom, seat.left - 60*zoom]
+  if (scene.right - seat.right < seat.left - scene.left) sides.reverse()
+  const below = seat.bottom + 21*zoom
+  const candidates = [
+    [sides[0],y], [sides[1],y], [x,below], [sides[0],below], [sides[1],below],
+    [sides[0],seat.top - 21*zoom], [sides[1],seat.top - 21*zoom]
+  ]
+  // Reserve the full two-line label (106 x 40) for run and side pot names.
+  return clearSpot(candidates, scene, occupied, 53 * zoom, 20 * zoom)
+}
+
+export function clearSpot(candidates, scene, occupied, w, h) {
+  let best, cost = Infinity
+  for (const [cx,cy] of candidates) {
+    const px = Math.max(scene.left+w, Math.min(scene.right-w,cx))
+    const py = Math.max(scene.top+h, Math.min(scene.bottom-h,cy))
+    let overlap = 0
+    for (const box of occupied) {
+      const width = Math.min(px+w,box.right) - Math.max(px-w,box.left)
+      const height = Math.min(py+h,box.bottom) - Math.max(py-h,box.top)
+      overlap += Math.max(0,width) * Math.max(0,height)
+    }
+    if (overlap < cost) {
+      cost = overlap
+      best = { x:px, y:py, left:px-w, right:px+w, top:py-h, bottom:py+h }
+      if (!cost) break
+    }
+  }
+  return best
+}

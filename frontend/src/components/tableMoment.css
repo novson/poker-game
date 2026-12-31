@@ -110,3 +110,8 @@
   23% { opacity:1; }
   to { transform:rotate(calc(var(--n)*30deg)) translateY(-98px) scale(.25); opacity:0; }
 }
+/* The aces banner carries the reversal itself. Keep a single caption above the board. */
+.moment.aces ~ .board .river-comeback { display:none; }
+@media (min-width:761px) {
+  .short-table .moment.horizontal:not(.dual) { bottom:calc(50% + 70px); }
+}

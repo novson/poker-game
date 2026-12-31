@@ -1,3 +1,5 @@
+import { createTableFoley } from './tableFoley'
+
 export const VOICE_EMOTES = Object.freeze([
   { id: 'nice-hand', icon: '👍', label: '打得不错' },
   { id: 'good-luck', icon: '🍀', label: '祝你好运' },
@@ -21,6 +23,7 @@ const MUSIC_KEY = 'poker.audio.music'
 const VOLUME_KEY = 'poker.audio.volume'
 const VOICE_KEY = 'poker.audio.voice'
 const EFFECTS_KEY = 'poker.audio.effects'
+const TABLE_KEY = 'poker.audio.table'
 
 export function readAudioPreferences(storage = window.localStorage) {
   const storedVolume = storage.getItem(VOLUME_KEY)
@@ -29,7 +32,8 @@ export function readAudioPreferences(storage = window.localStorage) {
     musicEnabled: storage.getItem(MUSIC_KEY) === 'true',
     volume: storedVolume !== null && Number.isFinite(volume) && volume >= 0 && volume <= 100 ? volume : 32,
     voiceEnabled: storage.getItem(VOICE_KEY) !== 'false',
-    effectsEnabled: storage.getItem(EFFECTS_KEY) !== 'false'
+    effectsEnabled: storage.getItem(EFFECTS_KEY) !== 'false',
+    tableEnabled: (storage.getItem(TABLE_KEY) ?? storage.getItem(EFFECTS_KEY)) !== 'false'
   }
 }
 
@@ -38,6 +42,7 @@ export function saveAudioPreferences(preferences, storage = window.localStorage)
   storage.setItem(VOLUME_KEY, String(Math.max(0, Math.min(100, Number(preferences.volume) || 0))))
   storage.setItem(VOICE_KEY, String(Boolean(preferences.voiceEnabled)))
   storage.setItem(EFFECTS_KEY, String(preferences.effectsEnabled !== false))
+  storage.setItem(TABLE_KEY, String((preferences.tableEnabled ?? preferences.effectsEnabled) !== false))
 }
 
 export function emoteById(id) {
@@ -46,6 +51,7 @@ export function emoteById(id) {
 
 export function createPokerAudio(environment = globalThis) {
   const AudioContext = environment.AudioContext || environment.webkitAudioContext
+  const table = createTableFoley(environment)
   let context
   let master
   let timer
@@ -73,6 +79,7 @@ export function createPokerAudio(environment = globalThis) {
 
   function setVolume(value) {
     currentVolume = Math.max(0, Math.min(100, Number(value) || 0))
+    table.setVolume(currentVolume)
     if (!master || !context) return
     master.gain.cancelScheduledValues(context.currentTime)
     const audibleGain = currentVolume === 0 ? 0 : 0.08 + (currentVolume / 100) * 0.34
@@ -127,11 +134,12 @@ export function createPokerAudio(environment = globalThis) {
     return pending
   }
 
-  async function unlock(volume = currentVolume) {
+  async function unlock(volume = currentVolume, withTable = false) {
     if (!ensureContext()) return false
     setVolume(volume)
     try {
       if (context.state !== 'running') await context.resume()
+      if (withTable) table.prepare(context)
       return context.state === 'running'
     } catch (_) {
       return false
@@ -198,6 +206,7 @@ export function createPokerAudio(environment = globalThis) {
   }
 
   function destroy() {
+    table.destroy()
     stopMusic()
     environment.speechSynthesis?.cancel()
     context?.close().catch(() => {})
@@ -205,5 +214,5 @@ export function createPokerAudio(environment = globalThis) {
     master = null
   }
 
-  return { destroy, impact, setVolume, speak, startMusic, stopMusic, tick, unlock }
+  return { destroy, impact, setVolume, speak, startMusic, stopMusic, table, tick, unlock }
 }

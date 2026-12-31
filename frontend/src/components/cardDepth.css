@@ -148,3 +148,11 @@
 }
 @keyframes duel-light { from { opacity:0; } }
 @keyframes duel-lift { from { opacity:0; transform:perspective(160px) rotateX(-42deg) translateY(3px); } }
+
+/* The compositor replaces only the rotating paper. The cast shadow and the
+   accessibility tree stay on the CSS timeline, even if WebGL is unavailable. */
+.river-focus .paper-live .card-rotor { opacity:0; }
+.river-focus .river-paper {
+  position:absolute; pointer-events:none; width:300%; height:300%; left:-100%; top:-100%;
+  max-width:none; max-height:none;
+}

@@ -29,6 +29,7 @@ const motionStyle = computed(() => ({ '--card-delay': `${Math.max(0, props.delay
         <span v-if="!hidden" class="card-front">
           <span class="rank">{{ rank }}</span>
           <span class="suit">{{ value.slice(-1) }}</span>
+          <i class="card-glint" aria-hidden="true"></i>
         </span>
       </span>
     </template>

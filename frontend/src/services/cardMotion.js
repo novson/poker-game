@@ -31,3 +31,47 @@ export function cardMotion({ dx=0, dy=0, zoom=1, hidden=false, reveal=false, boa
     ]
   }
 }
+
+// Cards share the same centre line and rotation through the flip. Each shell
+// then slides out to its own layout slot without changing the hit boxes.
+export function flopMotion(dx, zoom) {
+  const x = dx / zoom
+  const at = (fraction, y, roll) => 'translate(' + x*fraction + 'px,' + y + 'px) rotate(' + roll + 'deg)'
+  const turn = (angle, height) => 'perspective(460px) translateZ(' + height + 'px) rotateY(' + angle + 'deg)'
+  return {
+    path: [
+      { opacity:0, transform:at(1,-11,-9) },
+      { opacity:1, offset:.1 },
+      { offset:.42, transform:at(.99,-5,-4) },
+      { offset:.62, transform:at(.65,-1,-1) },
+      { offset:.91, transform:at(-.015,0,0) },
+      { transform:'none' }
+    ],
+    turn: [
+      { transform:turn(180,0) }, { offset:.14, transform:turn(168,6) },
+      { offset:.31, transform:turn(90,18) }, { offset:.51, transform:turn(-4,3) },
+      { offset:.63, transform:turn(0,0) }, { transform:turn(0,0) }
+    ],
+    shadow: [
+      { opacity:0 }, { opacity:.55, offset:.31, transform:'translate(3px,11px) scale(.37,1)' },
+      { opacity:.4, offset:.58, transform:'translate(1px,4px) scale(.96)' }, { opacity:0 }
+    ]
+  }
+}
+
+function smooth(t, start, end) {
+  const x = Math.min(1, Math.max(0, (t - start) / (end - start)))
+  return x * x * (3 - 2 * x)
+}
+
+// Absolute bend is bounded by the edge-on angle so no part of the paper
+// turns to the other side before the public cover -> face transition.
+export function riverPose(face, t) {
+  const half = Math.PI / 2
+  const angle = face ? Math.PI - half * Math.max(0, 1 - t/.66)**2
+    : half * Math.max(0, (t - .36)/.64)**2
+  const focus = face ? 1 - smooth(t,.44,1) : smooth(t,0,.34)
+  const lift = face ? 1 - smooth(t,0,.78) : smooth(t,.21,.92)
+  const bend = Math.min(1.05, Math.abs(half - angle)*1.65, 1.5*Math.min(angle, Math.PI-angle))
+  return { angle, bend, focus, lift }
+}

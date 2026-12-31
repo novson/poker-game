@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { roomLayout, fitTableScene } from './roomLayout'
+import { roomLayout, fitTableScene, stageHeight } from './roomLayout'
 
 describe('room layout', () => {
   it('fits a six-seat scene between the header and action controls on small phones', () => {
@@ -32,3 +32,19 @@ it.each([[320,238,true],[390,480,true],[414,546,true],[518,330,false],[844,216,f
     if (!compact) expect(layout.tableWidth).toBeGreaterThanOrEqual(600)
   }
 )
+
+it('reserves the same portrait table area for waiting, betting, odds and settlement', () => {
+  for (const width of [360, 390, 412, 768]) {
+    const sizes = [70, 94, 126, 163.5, 166].map(footer => stageHeight(784 - footer, footer, width))
+    expect(new Set(sizes).size).toBe(1)
+    expect(sizes[0]).toBeGreaterThan(600)
+    expect(stageHeight(580, 204, width, 32)).toBeLessThanOrEqual(580)
+  }
+})
+
+it('yields to a tall editor and does not reserve space for a side panel', () => {
+  expect(stageHeight(410, 260, 390)).toBe(410)
+  expect(stageHeight(330, 0, 844)).toBe(330)
+  expect(stageHeight(78, 70, 320)).toBeGreaterThan(0)
+  expect(stageHeight(642, 96, 1366)).toBe(stageHeight(638, 100, 1366))
+})

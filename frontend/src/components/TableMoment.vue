@@ -4,7 +4,7 @@ import { celebration } from '../services/spectacle'
 import PlayingCard from './PlayingCard.vue'
 import './tableMoment.css'
 
-const props = defineProps({ table:Object, heat:Number, layout:Object, shock:Boolean })
+const props = defineProps({ table:Object, heat:Number, layout:Object, shock:Boolean, reversal:String })
 const moment = ref(null)
 const dual = () => props.table.lastHand?.boards?.length === 2
 let previous = props.table
@@ -14,6 +14,7 @@ watch([() => props.table.id, () => props.table.handNumber, () => props.table.pha
   if (now[0] !== before[0] || now[1] !== before[1] || now[2] !== 'SHOWDOWN' || before[2] === 'SHOWDOWN') return
   if (document.hidden || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
   moment.value = celebration(props.table, previous)
+  if (moment.value?.kind === 'aces' && props.reversal) moment.value.detail = props.reversal
   const timer = setTimeout(() => { moment.value = null }, 2200)
   cleanup(() => { clearTimeout(timer); moment.value = null })
 })

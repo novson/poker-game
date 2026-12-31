@@ -15,7 +15,7 @@ describe('poker audio preferences', () => {
       musicEnabled: false,
       volume: 32,
       voiceEnabled: true,
-      effectsEnabled: true
+      effectsEnabled: true, tableEnabled: true
     })
   })
 
@@ -25,14 +25,14 @@ describe('poker audio preferences', () => {
       musicEnabled: true,
       volume: 150,
       voiceEnabled: false,
-      effectsEnabled: false
+      effectsEnabled: false, tableEnabled: false
     }, storage)
 
     expect(readAudioPreferences(storage)).toEqual({
       musicEnabled: true,
       volume: 100,
       voiceEnabled: false,
-      effectsEnabled: false
+      effectsEnabled: false, tableEnabled: false
     })
   })
 
@@ -134,4 +134,12 @@ describe('poker audio preferences', () => {
     expect(oscillators[1].started).toBe(true)
     audio.destroy()
   })
+})
+
+it('respects an earlier effects opt-out until table sounds are explicitly enabled', () => {
+  const storage = memoryStorage({'poker.audio.effects':'false'})
+  const saved = readAudioPreferences(storage)
+  expect(saved.tableEnabled).toBe(false)
+  saveAudioPreferences({...saved,tableEnabled:true},storage)
+  expect(readAudioPreferences(storage)).toMatchObject({effectsEnabled:false,tableEnabled:true})
 })

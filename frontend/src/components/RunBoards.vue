@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import PlayingCard from './PlayingCard.vue'
 
-const props = defineProps({ boards:Array, awards:Array, active:Number, step:String, viewer:String, review:Boolean, spatial:Boolean })
+const props = defineProps({ boards:Array, awards:Array, active:Number, step:String, viewer:String, review:Boolean, spatial:Boolean, highlight:Set })
 const rows = computed(() => props.boards.map((cards, i) => {
   const awards = props.awards.filter(a => a.run === i+1 && !a.refund)
   const winners = awards.filter(a => !a.pool).map(a => a.playerId === props.viewer ? '你' : a.nickname)
@@ -16,6 +16,7 @@ const rows = computed(() => props.boards.map((cards, i) => {
       <b>{{ i+1 }}</b>
       <div class="run-cards">
         <PlayingCard v-for="(card,k) in row.cards" :key="card" small :spatial="spatial" :value="card"
+          :highlighted="active === i+1 && highlight?.has(card)"
           :class="{ 'river-face':active === i+1 && step === 'face' && k === 4 }" />
         <PlayingCard v-if="active === i+1 && step === 'cover'" key="back" small :spatial="spatial" class="river-cover" />
         <template v-else><i v-for="k in 5-row.cards.length" :key="k"></i></template>

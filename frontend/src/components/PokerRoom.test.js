@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, reactive, nextTick } from 'vue'
 import PokerRoom from './PokerRoom.vue'
+import * as soundModule from '../services/tableFoley'
 
 function seat(id, nickname, chips, extra = {}) {
   return { id, nickname, chips, reserveChips: 0, streetBet: 0, handBet: 0, cards: [],
@@ -877,5 +878,254 @@ it('restores the legal call actions if a refresh removes raising rights', async 
   expect(root.querySelector('.raise-editor')).toBeNull()
   expect(root.querySelector('.action-call').disabled).toBe(false)
   expect(root.querySelector('.all-in-button').disabled).toBe(true)
+  expect(actions).toEqual([])
+})
+
+it('turns one flop packet only once, including on a live second board', async () => {
+  const calls = []
+  const animate = Element.prototype.animate
+  Element.prototype.animate = function(frames, settings) {
+    if (this.matches('.playing-card')) calls.push([this,settings])
+    return { cancel() {} }
+  }
+  try {
+    const table = reactive(tableWith([seat('me','A',2000), seat('b','B',2000,{ seat:1 })],
+      { phase:'PRE_FLOP', enhancedAnimations:true }))
+    mountRoom(table)
+    table.phase = 'FLOP'
+    table.communityCards = ['3♣','8♠','J♠']
+    await nextTick()
+    expect(calls.map(([,s]) => [s.duration,s.delay])).toEqual([[730,0],[730,0],[730,0]])
+    table.version++
+    table.players = [...table.players]
+    await nextTick()
+    expect(calls).toHaveLength(3)
+    table.runBoards = [['3♣','8♠','J♠','T♥','T♠'],[]]
+    table.activeRun = 2
+    table.runAwards = []
+    table.communityCards = []
+    await nextTick()
+    table.communityCards = table.runBoards[1] = ['Q♣','2♣','A♥']
+    await nextTick()
+    expect(calls).toHaveLength(6)
+    expect(calls.slice(3).every(([card]) => card.closest('.run-row.live'))).toBe(true)
+  } finally {
+    if (animate) Element.prototype.animate = animate
+    else delete Element.prototype.animate
+  }
+})
+
+it('keeps one exact award per recipient while paying in staggered stacks', async () => {
+  const table = reactive(tableWith([seat('me','A',0),seat('b','B',0,{ seat:1 })],
+    { phase:'RIVER', enhancedAnimations:true, pot:4400 }))
+  mountRoom(table)
+  table.phase = 'SHOWDOWN'
+  table.lastHand = { handNumber:1, pot:4400, events:[], awards:[{ pool:0,playerId:'me',amount:4400 }] }
+  await nextTick()
+  const stream = root.querySelector('.chip-stream.payout')
+  expect(stream.querySelector('.payout-label').textContent).toBe('主池 +4400')
+  expect(stream.querySelectorAll('.chip-pile')).toHaveLength(1)
+  expect([...stream.querySelectorAll('.pile-column')].map(c => c.style.getPropertyValue('--trail-index')))
+    .toEqual(['0','1','2'])
+  expect([...stream.querySelectorAll('[data-count]')].reduce((sum,c) => sum+c.dataset.count*c.dataset.face,0)).toBe(4400)
+  stream.dispatchEvent(new Event('animationend'))
+  await nextTick()
+  expect(root.querySelector('.chip-stream.payout')).toBeNull()
+})
+
+it('separates simultaneous second-run main and first-run side credits at the same seat', async () => {
+  const table = reactive(tableWith([seat('me','A',0),seat('b','B',0,{ seat:1 })],
+    { phase:'RIVER', enhancedAnimations:true, pot:4400 }))
+  mountRoom(table)
+  root.querySelector('.table-stage').getBoundingClientRect = () => new DOMRect(0,0,390,600)
+  root.querySelector('[data-avatar="me"]').closest('.player-chip').getBoundingClientRect =
+    () => new DOMRect(155,480,80,48)
+  table.phase = 'SHOWDOWN'
+  table.lastHand = { handNumber:1, pot:4400, events:[], awards:[
+    { pool:0, run:1, playerId:'me', amount:1500 }, { pool:0, run:2, playerId:'me', amount:1500 },
+    { pool:1, run:1, playerId:'me', amount:700 }, { pool:1, run:2, playerId:'me', amount:700 }
+  ] }
+  await nextTick()
+  const credits = [...root.querySelectorAll('.chip-stream.payout')].map(({style}) =>
+    ['--lag','--tx','--ty'].map(key => parseFloat(style.getPropertyValue(key))))
+  expect(credits).toHaveLength(4)
+  expect(credits.map(([t]) => t - credits[0][0])).toEqual([0,580,410,990])
+  for (const [i,[time,x,y]] of credits.entries()) {
+    for (const [t,u,v] of credits.slice(0,i)) {
+      if (Math.abs(time-t) < 400) expect(Math.abs(x-u) >= 106 || Math.abs(y-v) >= 40).toBe(true)
+    }
+  }
+})
+
+it('does not warm up WebGL on classic or reduced motion tables and handles a denied context', async () => {
+  let reduced = true, warm
+  vi.stubGlobal('WebGLRenderingContext', class {})
+  vi.stubGlobal('matchMedia', () => ({ matches:reduced }))
+  vi.stubGlobal('requestIdleCallback', fn => { warm = fn; return 1 })
+  vi.stubGlobal('cancelIdleCallback', vi.fn())
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  const cores = vi.spyOn(navigator, 'hardwareConcurrency', 'get').mockReturnValue(8)
+  try {
+    const table = reactive(tableWith([seat('me','A',1500)], { phase:'TURN', enhancedAnimations:true }))
+    mountRoom(table)
+    expect(warm).toBeUndefined()
+    reduced = false
+    table.enhancedAnimations = false
+    await nextTick()
+    expect(warm).toBeUndefined()
+    table.enhancedAnimations = true
+    await nextTick()
+    warm()
+    expect(context).toHaveBeenCalledWith('webgl', expect.objectContaining({ powerPreference:'low-power' }))
+    expect(root.querySelector('.river-paper')).toBeNull()
+    expect(root.querySelector('.enhanced')).not.toBeNull()
+  } finally {
+    cores.mockRestore()
+    context.mockRestore()
+  }
+})
+
+it('plays one sweep per street, never one per seat, and keeps action alerts independent', async () => {
+  const sound = { play:vi.fn(), stop:vi.fn(), setVolume:vi.fn(), destroy:vi.fn() }
+  const spy = vi.spyOn(soundModule,'createTableFoley').mockReturnValue(sound)
+  try {
+    const table = reactive(tableWith(['me','b','c','d'].map((id,i) => seat(id,id,1900,
+      { seat:i, cards:['??','??'], handBet:100, streetBet:100 })),
+      { phase:'PRE_FLOP', enhancedAnimations:true, pot:400 }))
+    mountRoom(table)
+    expect(sound.play).not.toHaveBeenCalled()
+    table.players[2].status = table.players[3].status = 'FOLDED'
+    await nextTick()
+    expect(sound.play.mock.calls.map(c=>c[0])).toEqual(['brush'])
+    table.phase = 'FLOP'
+    table.communityCards = ['8♥','7♥','9♣']
+    table.players.forEach(p => { p.streetBet = 0 })
+    await nextTick()
+    table.version++
+    table.players = [...table.players]
+    await nextTick()
+    expect(sound.play.mock.calls.map(c=>c[0])).toEqual(['brush','spread','collect'])
+    root.querySelector('.sound-settings-button').click()
+    await nextTick()
+    const toggle = [...root.querySelectorAll('.sound-toggle')].find(el => el.textContent.includes('牌桌音效'))
+    toggle.querySelector('input').click()
+    await nextTick()
+    expect(localStorage.getItem('poker.audio.table')).toBe('false')
+    expect(localStorage.getItem('poker.audio.effects')).toBe('true')
+    expect(sound.stop).toHaveBeenCalled()
+    table.communityCards.push('4♣')
+    await nextTick()
+    expect(sound.play).toHaveBeenCalledTimes(3)
+  } finally { spy.mockRestore() }
+})
+
+it('keeps peek mode local and masks both copies of my cards until the showdown', async () => {
+  const table = reactive(tableWith([seat('me','A',1950,{ cards:['K♣','8♥'], currentTurn:true }),
+    seat('b','B',1950,{ seat:1, cards:['??','??'] })], { phase:'FLOP', enhancedAnimations:true,
+    communityCards:['T♠','7♠','3♦'], myHandCategory:'高牌' }))
+  mountRoom(table)
+  expect(root.querySelectorAll('.seat.mine .card-front')).toHaveLength(2)
+  root.querySelector('.sound-settings-button').click()
+  await nextTick()
+  root.querySelector('.peek-toggle input').click()
+  await nextTick()
+  expect(localStorage.getItem('poker.peek')).toBe('hold')
+  expect(root.querySelectorAll('.peek-handle')).toHaveLength(2)
+  expect(root.querySelector('.seat:not(.mine) .peek-handle')).toBeNull()
+  expect(root.querySelectorAll('.seat.mine .card-front,.turn-glance-cards .rank,.my-hand')).toHaveLength(0)
+  expect(actions).toEqual([])
+  table.phase='SHOWDOWN'
+  table.players[0].currentTurn=false
+  await nextTick()
+  expect(root.querySelectorAll('.peek-handle')).toHaveLength(0)
+  expect(root.querySelectorAll('.seat.mine .card-front')).toHaveLength(2)
+})
+
+it('reacts to a check, fold and all-in once each without duplicate chip payments', async () => {
+  const table = reactive(tableWith([seat('me','A',2000,{ currentTurn:true,cards:['T♥','8♦'] }),
+    seat('b','B',2000,{ seat:1,cards:['??','??'] }),seat('c','C',2000,{ seat:2,cards:['??','??'] })],
+    { phase:'FLOP', enhancedAnimations:true }))
+  mountRoom(table)
+  table.players[0].currentTurn=false
+  table.players[1].currentTurn=true
+  await nextTick()
+  Object.assign(table.players[1],{handBet:2000,streetBet:2000,chips:0,status:'ALL_IN',currentTurn:false})
+  table.currentBet=2000
+  table.players[2].currentTurn=true
+  await nextTick()
+  Object.assign(table.players[2],{status:'FOLDED',currentTurn:false})
+  await nextTick()
+  table.players=[...table.players]
+  await nextTick()
+  for (const selector of ['.chip-stream.check','.chip-stream.fold','.chip-stream.push.shove']) {
+    expect(root.querySelectorAll(selector)).toHaveLength(1)
+  }
+  const chips=[...root.querySelectorAll('.shove .pile-column i')]
+  expect(chips.length).toBeGreaterThan(6)
+  expect(chips.reduce((s,c)=>s+c.dataset.face*c.dataset.count,0)).toBe(2000)
+})
+
+it('covers both AI hints and the cards on a new hand, even when a reduced-motion peek was held', async () => {
+  localStorage.setItem('poker.peek','hold')
+  vi.stubGlobal('matchMedia', query => ({ matches:query.includes('reduced-motion') }))
+  const table = reactive(tableWith([
+    seat('me','我',900,{cards:['A♠','K♠'], currentTurn:true}),
+    seat('ai','AI',1000,{seat:1,ai:true,cards:['??','??']})
+  ], { privateTable:true, enhancedAnimations:true, phase:'FLOP', myHandCategory:'高牌',
+    communityCards:['T♠','J♠','4♦'] }))
+  mountRoom(table, 'me', { available:true, equity:.624, recommendedAction:'RAISE',raiseTo:125 })
+  const hidden = () => {
+    expect(root.querySelector('.hand-peek .rank,.hand-equity,.my-hand,.recommended,.strategy-panel')).toBeNull()
+    expect(root.querySelector('.hand-peek').getAttribute('aria-label')).toBe('')
+  }
+  const hold = async () => {
+    root.querySelector('.turn-glance-cards .peek-handle').dispatchEvent(new KeyboardEvent('keydown',{ key:'Enter' }))
+    await nextTick()
+    expect(root.querySelectorAll('.hand-peek .rank')).toHaveLength(2)
+    expect(root.querySelector('.hand-equity strong').textContent).toBe('62%')
+    expect(root.querySelector('.my-hand').textContent).toBe('高牌')
+  }
+  hidden()
+  await hold()
+  window.dispatchEvent(new KeyboardEvent('keyup',{ key:'Enter' }))
+  await nextTick()
+  expect(root.querySelector('.hand-peek .rank')).toBeNull()
+  expect(root.querySelector('.hand-equity')).not.toBeNull()
+  await hold()
+  table.handNumber++
+  table.players[0].cards = ['9♣','8♠']
+  await nextTick()
+  hidden()
+  expect(actions).toEqual([])
+})
+
+it('frames only exposed duelists, waits for public odds and restores the table on exit', async () => {
+  const players = [
+    seat('a','秋水',0,{seat:1,status:'ALL_IN',cards:['A♣','A♠']}),
+    seat('me','小满',0,{status:'ALL_IN',cards:['K♠','K♦']}),
+    seat('z','旁观',1600,{seat:3,status:'FOLDED',cards:['??','??']})
+  ]
+  const table = reactive(tableWith(players,{phase:'TURN',phaseLabel:'转牌',enhancedAnimations:true,
+    communityCards:['9♥','5♣','2♦','J♠'],revealingOdds:true,
+    duel:{total:44,rows:[{id:'a',name:'秋水',percent:95.45},{id:'me',name:'小满',percent:4.55,outs:['K♥','K♣']}]}}))
+  mountRoom(table)
+  expect(root.querySelectorAll('[data-duelist]')).toHaveLength(2)
+  expect(root.querySelector('.mine').dataset.duelist).toBe('near')
+  expect(root.querySelector('.duel-hand,.duel-meter .boundary,.duel-takes')).toBeNull()
+  expect(root.querySelectorAll('.poker-table .seat .hole-cards .playing-card')).toHaveLength(6)
+  table.revealingOdds=false
+  await nextTick()
+  expect(root.querySelector('.mine .duel-hand').textContent).toContain('一对 K')
+  expect(root.querySelector('.duel-meter .boundary').style.left).toBe('4.55%')
+  table.communityCards.push('K♥')
+  await nextTick()
+  expect(root.querySelector('.duel-takes,.community-cards .highlighted')).toBeNull()
+  table.duel={complete:true,total:1,rows:[{id:'a',name:'秋水',percent:0},{id:'me',name:'小满',percent:100,comeback:true}]}
+  await nextTick()
+  expect(root.querySelector('.poker-table').dataset.finish).toBe('comeback')
+  expect(root.querySelectorAll('.mine.duel-takes .highlighted,.community-cards .highlighted')).toHaveLength(5)
+  table.duel=null
+  await nextTick()
+  expect(root.querySelector('[data-duelist],.duel-lighting,.duel-meter,.duel-takes')).toBeNull()
   expect(actions).toEqual([])
 })

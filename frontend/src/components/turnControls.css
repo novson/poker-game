@@ -103,34 +103,53 @@
   .turn-glance .turn-amount strong,.turn-decision strong { font-size:12px; }
   .turn-decision { padding-left:5px; }
 }
+.room-shell { --safe-bottom:env(safe-area-inset-bottom,0px); }
+.room-shell .table-scene { align-self:flex-start; }
+.table-controls { display:contents; }
+
 /* Landscape phones use a right-hand control area, never an overlay on the felt. */
 @media (orientation:landscape) and (min-width:520px) and (max-height:540px) {
-  .room-shell.has-turn-controls { --rail:clamp(284px,40vw,380px); }
-  .room-shell.has-turn-controls .room-header { height:52px; padding-inline:12px; }
-  .room-shell.has-turn-controls .table-stage { margin-right:var(--rail); }
+  .room-shell { --rail:clamp(284px,40vw,380px); }
+  .room-shell .room-header { height:52px; padding-inline:12px; }
+  .room-shell .table-stage { margin-right:var(--rail); }
+  .room-shell .table-controls {
+    position:absolute; top:52px; bottom:0; right:0; width:var(--rail); z-index:50;
+    display:flex; flex-direction:column; justify-content:safe center; overflow-y:auto;
+    background:#061e19; border-radius:10px 0 0;
+  }
+  .room-shell .table-controls :is(.control-panel,.bankroll-bar) {
+    width:100%!important; margin:0; border-radius:0; min-height:0;
+  }
+  .room-shell:not(.has-turn-controls) .table-controls .control-panel {
+    flex-wrap:wrap; padding:12px; gap:10px;
+  }
+  .room-shell .table-controls .bankroll-bar { grid-template-columns:1fr; }
+  .room-shell .table-controls .bankroll-bar .verdict { flex-wrap:wrap; }
   .room-shell.has-turn-controls .control-panel {
-    position:absolute; top:52px; bottom:0!important; right:0; width:var(--rail)!important; margin:0;
     padding:7px max(9px,env(safe-area-inset-right)) max(7px,env(safe-area-inset-bottom)) 9px;
-    align-content:safe center; overflow-y:auto; border-radius:10px 0 0 0; gap:5px;
+    align-content:safe center; gap:5px;
   }
   .room-shell.has-turn-controls .turn-glance { gap:5px; grid-template-columns:auto 1fr 1fr minmax(74px,1.45fr) auto; }
   .turn-glance .turn-amount strong,.turn-decision strong { font-size:12px; }
   .turn-controls .turn-glance-cards .playing-card.small { width:24px; }
   .turn-controls .turn-glance-clock { min-width:35px; }
   .turn-decision { padding-left:5px; }
-  .room-shell.has-turn-controls .squid-panel:not(.expanded) { width:calc(100% - var(--rail) - 6px); margin:0 0 3px 3px; }
-  .room-shell.has-turn-controls .squid-panel.expanded { z-index:65; max-height:65dvh; overflow:auto; }
-  .room-shell.has-turn-controls .social-dock { right:calc(var(--rail) + 4px); top:56px; }
-  .room-shell.has-turn-controls .strategy-panel { right:calc(var(--rail) + 50px); top:56px; bottom:auto; }
-  .room-shell.has-turn-controls .social-panel { max-width:calc(100vw - var(--rail) - 10px); max-height:calc(100dvh - 110px); overflow:auto; }
-  .room-shell.has-turn-controls .strategy-panel.expanded { right:6px; max-height:calc(100dvh - 62px); overflow:auto; }
-  .room-shell.has-turn-controls .squid-panel:not(.expanded) .squid-bar-stat { display:none; }
-  .room-shell.has-turn-controls .squid-panel:not(.expanded) .squid-bar { min-height:44px; padding-block:3px; }
-  .room-shell.has-turn-controls .connection-banner { margin-right:var(--rail); }
+  .room-shell .squid-panel:not(.expanded) { width:calc(100% - var(--rail) - 6px); margin:0 0 3px 3px; }
+  .room-shell .squid-panel.expanded { z-index:65; max-height:65dvh; overflow:auto; }
+  .room-shell .social-dock { right:calc(var(--rail) + 4px); top:56px; }
+  .room-shell .strategy-panel { right:calc(var(--rail) + 50px); top:56px; bottom:auto; }
+  .room-shell .social-panel { max-width:calc(100vw - var(--rail) - 10px); max-height:calc(100dvh - 110px); overflow:auto; }
+  .room-shell .strategy-panel.expanded { right:6px; max-height:calc(100dvh - 62px); overflow:auto; }
+  .room-shell .squid-panel:not(.expanded) .squid-bar-stat { display:none; }
+  .room-shell .squid-panel:not(.expanded) .squid-bar { min-height:44px; padding-block:3px; }
+  .room-shell .connection-banner { margin-right:var(--rail); }
 }
 .room-shell .ring .seat.mine.active .action-clock { top:50%; right:-26px; }
 .room-shell .turn-controls .quick-raises button,.room-shell .turn-controls .custom-raise-confirm { overflow-wrap:anywhere; }
 .turn-decision .last-action { display:none; }
 @media (min-width:1150px) and (min-height:541px) {
   .turn-decision .last-action { display:block; font-size:11px; color:var(--ink-3); white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+}
+@media (max-width:700px) and (max-height:540px) and (orientation:landscape) {
+  .room-shell .ring .seat.mine .seat-positions { bottom:-7px; }
 }

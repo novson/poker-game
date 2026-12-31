@@ -22,7 +22,12 @@ import { compareHands, showdownRows } from '../services/showdown'
 import './social.css'
 import './tableMotion.css'
 import './cardDepth.css'
+import './tableFeel.css'
+import './duelScene.css'
+import { duelScene } from '../services/duelScene'
+import HandPeek from './HandPeek.vue'
 import { useTableMotion } from '../services/tableMotion'
+import { useFeltLight } from '../services/feltLight'
 import PlayingCard from './PlayingCard.vue'
 import { createPokerAudio, readAudioPreferences, saveAudioPreferences } from '../services/audio'
 import { canTopUpAmount, canRebuyAmount, needsRebuy, suggestedTopUp, suggestedRebuy, topUpToMax } from '../services/chips'
@@ -32,7 +37,7 @@ import { callAmount as getCallAmount, canAllIn, canAutoStartNextHand, canStart a
 import { boardMotion, collectBetFlights, turnClock, winningCardState } from '../services/tableEffects'
 import { remainingUntil } from '../services/clock'
 import { seatsFromViewer, ringPosition } from '../services/tableView'
-import { roomLayout, fitTableScene } from '../services/roomLayout'
+import { roomLayout, fitTableScene, stageHeight } from '../services/roomLayout'
 
 const props = defineProps({
   table: Object,
@@ -55,7 +60,6 @@ const ring = computed(() => props.table.maxPlayers > 6)
 // 非创建人可以关掉自己眼前的试算面板，但服务端状态不变，刷新后仍会看到
 const settlementDismissed = ref(false)
 const tableStage = ref(null)
-const { trails, removeTrail, focusedPool } = useTableMotion(props, tableStage)
 const themes = { emerald:'翡翠绿', night:'午夜蓝', noir:'黑金', wine:'酒红' }
 const faces = { classic:'双色', four:'四色', large:'大字', dark:'黑金' }
 const portraits = { initial:'首字', fox:'狐狸', panda:'熊猫', tiger:'老虎', rabbit:'兔子', wolf:'灰狼' }
@@ -85,11 +89,7 @@ function quickRaise(option, event) {
   raiseTo.value = option.amount
   if (!customRaiseExpanded.value) toggleEditor(event)
 }
-const duelSeats = computed(() => {
-  const { duel, privateTable, revealingOdds } = props.table
-  if (!duel || privateTable || revealingOdds) return new Map()
-  return new Map(duel.rows.map(row => [row.id, row.percent.toFixed(1) + '%']))
-})
+const shot = computed(() => props.connected ? duelScene(props.table,props.playerId) : null)
 const reversalBadge = computed(() => reversal(props.table, props.comeback))
 const ownPayout = computed(() => payoutSummary(props.table, me.value))
 const runs = computed(() => props.table.runBoards || (props.table.phase === 'SHOWDOWN' &&
@@ -132,6 +132,7 @@ const verdict = computed(() => {
   return compareHands(top, other)
 })
 const sceneZoom = ref(1)
+const sceneTop = ref(0)
 const sceneLayout = ref(roomLayout(375, 435, true))
 let stageObserver
 const savedAudio = readAudioPreferences()
@@ -174,7 +175,12 @@ defineExpose({ receiveEmote: event => social.value?.receive(event) })
 const musicEnabled = ref(savedAudio.musicEnabled)
 const voiceEnabled = ref(savedAudio.voiceEnabled)
 const effectsEnabled = ref(savedAudio.effectsEnabled)
+const tableEnabled = ref(savedAudio.tableEnabled)
 const audioVolume = ref(savedAudio.volume)
+const { trails, removeTrail, focusedPool } = useTableMotion(props, tableStage, {
+  play(...args) { if (tableEnabled.value) pokerAudio.table.play(...args) },
+  stop: pokerAudio.table.stop
+})
 const musicStatus = ref(savedAudio.musicEnabled ? '点击页面后开始播放' : '')
 // actionNow 每 200ms 刷新一次，亮牌窗口一过这里就会自己重新算出来
 // 这里存的是**本机时刻**；服务端时间戳的换算统一交给 services/clock.js
@@ -189,6 +195,30 @@ let betsInitialized = false
 const flightTimers = new Set()
 
 const me = computed(() => props.table.players.find(player => player.id === props.playerId))
+const peekMode = preference('poker.peek', { direct:true, hold:true })
+const peek = ref(null)
+const handSeen = ref(false)
+const peekKey = computed(() => [props.table.id, props.table.handNumber, props.playerId].join('/'))
+const covered = computed(() => props.table.enhancedAnimations && peekMode.value === 'hold' &&
+  !['SHOWDOWN','WAITING'].includes(props.table.phase) && !props.table.duel &&
+  me.value?.cards.length === 2 && !me.value.cards.includes('??'))
+const canPeek = computed(() => covered.value && props.connected && !tournament.value?.paused &&
+  !tournament.value?.fastForward && me.value.status !== 'FOLDED')
+const unread = computed(() => covered.value && !handSeen.value)
+const myCards = computed(() => covered.value ? ['??','??'] : me.value?.cards)
+const tip = computed(() => unread.value ? null : props.advice)
+watch([peekKey,peekMode], () => { handSeen.value = false })
+function liftCards() {
+  if (tableEnabled.value) pokerAudio.table.play('brush')
+  if (effectsEnabled.value) navigator.vibrate?.(12)
+}
+const peekInput = {
+  type:'button', class:'peek-handle', 'aria-label':'长按或上滑看牌，松开盖回',
+  onPointerdown:event => peek.value?.begin(event),
+  onKeydown:event => peek.value?.begin(event),
+  onContextmenu:event => event.preventDefault(),
+  onBlur:() => peek.value?.cancel()
+}
 const thinkingAi = computed(() => props.table.privateTable
   ? props.table.players.find(player => player.ai && player.currentTurn) : null)
 const myTurn = computed(() => me.value?.currentTurn)
@@ -199,7 +229,7 @@ const actingPlayer = computed(() => !myTurn.value && props.connected && !props.r
 const rivals = computed(() => opponentCount(props.table.players, props.playerId))
 const equityKey = computed(() => {
   const t = props.table
-  if (!showEquity.value || !t.privateTable || !props.connected || t.duel || props.riverStep ||
+  if (unread.value || !showEquity.value || !t.privateTable || !props.connected || t.duel || props.riverStep ||
       t.tournament?.paused || t.tournament?.fastForward || t.tournament?.champion ||
       ['WAITING','SHOWDOWN'].includes(t.phase) || !['ACTIVE','ALL_IN'].includes(me.value?.status)) return null
   if (!rivals.value || me.value.cards?.length !== 2 || me.value.cards.includes('??')) return null
@@ -237,7 +267,7 @@ watch(heat, tier => {
   const hand = props.table.id + '/' + props.table.handNumber
   if (tier !== 200 || impactHand === hand) return
   impactHand = hand
-  if (effectsEnabled.value && props.connected && !tournament.value?.fastForward && !document.hidden)
+  if (tableEnabled.value && props.connected && !tournament.value?.fastForward && !tournament.value?.paused && !document.hidden)
     pokerAudio.impact(audioVolume.value)
 })
 
@@ -411,6 +441,7 @@ const actionClock = computed(() => turnClock(
 ))
 const focusedAwards = computed(() => currentAwards(props.table).filter(a => !a.refund && a.pool === focusedPool.value))
 const focusedWinners = computed(() => focusedPool.value == null ? null : new Set(focusedAwards.value.map(a => a.playerId)))
+useFeltLight(props, tableStage, sceneLayout, focusedWinners)
 const potLabel = computed(() => focusedPool.value != null ? poolName({ pool:focusedPool.value })
   : props.table.bombHand ? '炸弹底池' : settledPot.value != null ? '结算底池' : '底池')
 const potAmount = computed(() => focusedPool.value == null ? settledPot.value ?? props.table.pot
@@ -427,8 +458,8 @@ const quickRaises = computed(() => {
     { label: '¾ 池', amount: quickRaiseTo(props.table, me.value, 0.75) },
     { label: '满池', amount: quickRaiseTo(props.table, me.value, 1) }
   ]
-  if (props.advice?.recommendedAction === 'RAISE' && props.advice.raiseTo) {
-    options.unshift({ label: '建议', amount: props.advice.raiseTo })
+  if (tip.value?.recommendedAction === 'RAISE' && tip.value.raiseTo) {
+    options.unshift({ label: '建议', amount: tip.value.raiseTo })
   }
   const seen = new Set()
   // 快捷加注会被筹码上限截断（之前上限是「全部筹码 − 1」，必然剩 1 枚）。
@@ -612,7 +643,8 @@ function saveSoundSettings() {
     musicEnabled: musicEnabled.value,
     volume: audioVolume.value,
     voiceEnabled: voiceEnabled.value,
-    effectsEnabled: effectsEnabled.value
+    effectsEnabled: effectsEnabled.value,
+    tableEnabled: tableEnabled.value
   })
 }
 
@@ -622,7 +654,7 @@ function toggleSoundPanel() {
 }
 
 function unlockAudio() {
-  pokerAudio.unlock(audioVolume.value)
+  pokerAudio.unlock(audioVolume.value, tableEnabled.value && props.table.enhancedAnimations)
   if (musicEnabled.value) {
     pokerAudio.startMusic(audioVolume.value).then(playing => {
       musicStatus.value = playing ? '正在播放' : '播放被浏览器阻止，请再次点击'
@@ -644,7 +676,14 @@ async function toggleMusic() {
 
 function updateVolume() {
   pokerAudio.setVolume(audioVolume.value)
+  if (audioVolume.value && tableEnabled.value && props.table.enhancedAnimations) pokerAudio.unlock(audioVolume.value, true)
   saveSoundSettings()
+}
+
+function toggleTableSound() {
+  saveSoundSettings()
+  if (tableEnabled.value) pokerAudio.unlock(audioVolume.value, true)
+  else pokerAudio.table.stop()
 }
 
 function toggleVoice() {
@@ -676,6 +715,7 @@ function communityEffect(index) {
 }
 
 function communityHighlighted(card) {
+  if (shot.value) return shot.value.highlight.has(card)
   return showdownHighlight.value && winningCards.value.community.has(card)
 }
 
@@ -689,6 +729,7 @@ function holeCardMotion(player, card) {
 }
 
 function holeCardHighlighted(player, card) {
+  if (shot.value) return shot.value.seats.get(player.id)?.won && shot.value.highlight.has(card)
   return showdownHighlight.value && Boolean(player.winner)
     && Boolean(winningCards.value.bestByPlayer.get(player.id)?.has(card))
 }
@@ -704,7 +745,13 @@ onMounted(() => {
   stageObserver = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect
     const compact = window.matchMedia('(max-width: 700px)').matches
-    const { layout, zoom } = fitTableScene(width, height, compact)
+    const stage = entry.target
+    const shell = stage.closest('.room-shell')
+    const footer = shell.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom
+    const safe = parseFloat(getComputedStyle(shell).getPropertyValue('--safe-bottom')) || 0
+    const budget = stageHeight(height, footer, shell.clientWidth, safe)
+    const { layout, zoom } = fitTableScene(width, budget, compact)
+    sceneTop.value = Math.max(0, (budget / zoom - layout.sceneHeight) / 2)
     sceneLayout.value = layout
     sceneZoom.value = zoom
   })
@@ -820,7 +867,7 @@ onBeforeUnmount(() => {
         <button v-if="canSettle" class="settlement-toggle" aria-label="本局试算" type="button" :class="{ active: settlementVisible }"
           :aria-expanded="Boolean(settlement)" :disabled="busy" title="本局试算：计算所有人的盈亏与最快转账方案"
           @click="emit('settle', !settlement)"><span aria-hidden="true">¥</span><b>本局试算</b></button>
-        <button class="sound-settings-button" type="button" :class="{ active: musicEnabled || voiceEnabled || effectsEnabled }"
+        <button class="sound-settings-button" type="button" :class="{ active: musicEnabled || voiceEnabled || effectsEnabled || (table.enhancedAnimations && tableEnabled) }"
           :aria-expanded="soundPanelOpen" aria-label="牌桌与声音设置" @click="toggleSoundPanel"><span aria-hidden="true">⚙</span><b>设置</b></button>
       </div>
     </header>
@@ -898,6 +945,10 @@ onBeforeUnmount(() => {
         <label>我的头像（本机）<select v-model="portrait"><option v-for="(text,key) in portraits" :key="key" :value="key">{{ text }}</option></select></label>
         <label>快捷加注<select v-model="quickConfirm"><option value="direct">直接加注</option><option value="preview">预览后确认</option></select></label>
       </div>
+      <label v-if="table.enhancedAnimations" class="sound-toggle peek-toggle">
+        <span><strong>手动搓牌</strong><small>长按或上滑看牌，松开盖回</small></span>
+        <input v-model="peekMode" type="checkbox" true-value="hold" false-value="direct" />
+      </label>
       <label v-if="table.privateTable" class="sound-toggle equity-toggle">
         <span><strong>显示手牌胜率</strong><small>按随机对手手牌估算，平局按份额计算</small></span>
         <input v-model="showEquity" type="checkbox" />
@@ -922,6 +973,10 @@ onBeforeUnmount(() => {
       <label class="sound-toggle">
         <span><strong>屏蔽互动</strong><small>隐藏表情、道具和 AI 回应，关闭互动语音</small></span>
         <input v-model="muted" type="checkbox" />
+      </label>
+      <label v-if="table.enhancedAnimations" class="sound-toggle">
+        <span><strong>牌桌音效</strong><small>发牌、翻牌与筹码碰撞声</small></span>
+        <input v-model="tableEnabled" type="checkbox" @change="toggleTableSound" />
       </label>
       <label class="sound-toggle">
         <span><strong>行动提示</strong><small>最后 5 秒滴答音与轻震动</small></span>
@@ -995,11 +1050,19 @@ onBeforeUnmount(() => {
           <button class="ghost-button" :disabled="busy" @click="emit('leave')">返回大厅</button>
         </section>
       </div>
-      <div class="table-scene" :inert="tournament?.paused" :class="{ ring }" :style="{ zoom: sceneZoom, width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
-      <div class="poker-table" :data-heat="heat" :class="{ enhanced: table.enhancedAnimations, 'short-table': sceneLayout.tableHeight < 370,
-        'duel-live': table.duel && !table.privateTable, 'major-pot': (settledPot ?? table.pot) >= 20 * table.bigBlind, 'river-focus': riverStep && riverStep !== 'runout' }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
+      <div class="table-scene" :inert="tournament?.paused" :class="{ ring, 'duel-field':shot }" :style="{ zoom: sceneZoom, marginTop: sceneTop + 'px', width: `${sceneLayout.sceneWidth}px`, height: `${sceneLayout.sceneHeight}px` }">
+      <div class="poker-table" :data-heat="heat" :data-finish="shot?.result || null" :class="{ enhanced: table.enhancedAnimations, 'short-table': sceneLayout.tableHeight < 370,
+        'duel-live': shot, 'duel-pair': shot?.pair, 'major-pot': (settledPot ?? table.pot) >= 20 * table.bigBlind, 'river-focus': riverStep && riverStep !== 'runout' }" :style="{ width: `${sceneLayout.tableWidth}px`, height: `${sceneLayout.tableHeight}px` }">
+        <div v-if="table.enhancedAnimations" class="rail-skin" aria-hidden="true"
+          :style="{ width:sceneLayout.tableWidth+'px',height:sceneLayout.tableHeight+'px' }">
+          <svg v-for="inset in [0,1]" :key="inset" focusable="false">
+            <ellipse cx="50%" cy="50%" rx="50%" ry="50%"/>
+          </svg>
+        </div>
+        <div v-if="table.enhancedAnimations && connected && !tournament?.fastForward && !tournament?.paused"
+          class="felt-light" aria-hidden="true"><i></i><b></b><span></span></div>
         <TableMoment v-if="table.enhancedAnimations && connected && !tournament?.fastForward && !tournament?.paused" :table="table" :heat="heat" :layout="sceneLayout"
-          :shock="['one','rare'].includes(reversalBadge?.tier)" />
+          :reversal="reversalBadge?.text" :shock="['one','rare'].includes(reversalBadge?.tier)" />
         <div class="felt-copy">
           <span><i>♠</i> RIVER ROOM <i>♦</i></span>
           <small>NO LIMIT · {{ table.smallBlind }}/{{ table.bigBlind }}</small>
@@ -1007,7 +1070,7 @@ onBeforeUnmount(() => {
         <div class="board" :class="{ 'double-board':runs }">
           <template v-if="runs">
             <RunBoards :spatial="table.enhancedAnimations" :boards="runs" :awards="table.runAwards || table.lastHand.awards" :active="table.activeRun"
-              :step="riverStep" :viewer="playerId" />
+              :step="riverStep" :viewer="playerId" :highlight="shot?.highlight" />
             <button v-if="riverStep" type="button" class="run-skip" @click="emit('skip-river')">
               第 {{ table.activeRun }} 次 · 跳过 ›
             </button>
@@ -1027,8 +1090,9 @@ onBeforeUnmount(() => {
             <template v-else>
               <div v-for="index in 5 - table.communityCards.length" :key="`slot-${index}`" class="empty-card"></div>
             </template>
+            <span v-if="shot?.pair" class="duel-mark" aria-hidden="true">ALL IN</span>
             <button v-if="riverStep" class="river-skip" type="button" @click="emit('skip-river')">
-              {{ riverStep === 'runout' ? '全押发牌' : '河牌' }} · 跳过 ›
+              <template v-if="!shot?.pair">{{ riverStep === 'runout' ? '全押发牌' : '河牌' }} · </template>跳过 ›
             </button>
             <b v-if="table.bombPot && !riverStep && !ringSpeech && !reversalBadge" class="bomb-tag"
               :class="{ live:table.bombHand && !betweenHands }">{{ bombLabel(table) }}</b>
@@ -1037,17 +1101,24 @@ onBeforeUnmount(() => {
           <div class="board-summary">
             <ChipStack v-if="table.enhancedAnimations" :amount="potAmount" :blind="table.bigBlind" />
             <div class="pot" :class="{ collecting: chipFlights.length, 'bomb-live':table.bombHand }">{{ potLabel }} <strong>{{ potAmount }}</strong></div>
-            <span v-if="table.myHandCategory && !verdict && !runs" class="my-hand" aria-label="我的当前牌型">{{ table.myHandCategory }}</span>
+            <span v-if="!unread && table.myHandCategory && !verdict && !runs" class="my-hand" aria-label="我的当前牌型">{{ table.myHandCategory }}</span>
           </div>
           <div v-if="table.pots?.length > 1" class="side-pots">
             <span v-for="(amount, index) in table.pots" :key="index">{{ index ? `边池 ${index}` : '主池' }} {{ amount }}</span>
           </div>
         </div>
 
+        <div v-if="shot" class="duel-lighting" aria-hidden="true">
+          <i></i><i></i>
+          <span v-if="riverStep === 'cover'" :key="table.activeRun" class="duel-pulse"></span>
+          <span v-if="shot.result" class="duel-burst"></span>
+        </div>
         <div v-if="table.enhancedAnimations" class="motion-layer" aria-hidden="true">
-          <div v-for="t in trails" :key="t.id" class="chip-stream" :class="t.kind"
+          <div v-for="t in trails" :key="t.id" class="chip-stream" :class="[t.kind,t.move]"
             :style="t.style" @animationend.self="removeTrail(t.id)" @animationcancel.self="removeTrail(t.id)">
-            <ChipStack v-if="t.amount" compact :amount="t.amount" :blind="table.bigBlind" />
+            <ChipStack v-if="t.amount" moving compact :amount="t.amount" :blind="table.bigBlind" :move="t.move" />
+            <template v-if="t.kind === 'fold'"><i></i><i></i></template>
+            <i v-if="t.kind === 'check'">过牌</i>
             <strong v-if="t.label" :class="{ 'payout-label':t.kind === 'payout' }">{{ t.label }}</strong>
           </div>
         </div>
@@ -1059,7 +1130,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-for="seat in seats" :key="seat.actualSeat" class="seat" :style="ringPosition(table.maxPlayers, seat.position)" :class="[`seat-${seat.position}`, {
+        <div v-for="seat in seats" :key="seat.actualSeat" class="seat"
+          :data-duelist="shot?.seats.get(seat.player?.id)?.side"
+          :style="ringPosition(table.maxPlayers, seat.position)" :class="[`seat-${seat.position}`, {
           empty: !seat.player,
           knocked: tournament?.places[seat.player?.id] > 1 && !seat.player?.cards.length,
           active: seat.player?.currentTurn && connected,
@@ -1067,6 +1140,7 @@ onBeforeUnmount(() => {
           mine: seat.player?.id === playerId,
           winner: seat.player?.winner,
           'last-marker': table.squid?.markersRemaining === 1 && seat.player?.squidMarkers === 0 && seat.player.cards.length === 2,
+          'duel-takes': shot?.seats.get(seat.player?.id)?.won,
           'pool-focus': focusedWinners?.has(seat.player?.id),
           comeback: comeback && seat.player?.id === comeback,
            'all-in': !betweenHands && seat.player?.status === 'ALL_IN',
@@ -1074,7 +1148,7 @@ onBeforeUnmount(() => {
         }]">
           <template v-if="seat.player">
             <div class="hole-cards" :class="{ visible: table.phase === 'SHOWDOWN' && seat.player.cards.some(card => card !== '??') }">
-              <PlayingCard v-for="(card, index) in seat.player.cards" :spatial="table.enhancedAnimations"
+              <PlayingCard v-for="(card, index) in seat.player.id === playerId ? myCards : seat.player.cards" :spatial="table.enhancedAnimations"
                 :key="`${table.handNumber}-${seat.player.id}-${card}-${index}`"
                 :value="card"
                 :motion="table.enhancedAnimations ? '' : holeCardMotion(seat.player, card)"
@@ -1082,6 +1156,7 @@ onBeforeUnmount(() => {
                 :highlighted="holeCardHighlighted(seat.player, card)"
                 :muted="holeCardMuted(seat.player, card)"
                 small />
+              <button v-if="seat.player.id === playerId && canPeek" v-bind="peekInput">搓牌</button>
               <span v-if="seat.player.id === playerId && liveEquity != null" class="hand-equity"
                 title="对随机手牌的预计摊牌胜率，平局按份额计算">
                 <small>胜率</small><strong>{{ percent(liveEquity) }}</strong>
@@ -1136,10 +1211,13 @@ onBeforeUnmount(() => {
                 :title="seat.player.squidDebt > 0 ? `鱿鱼，待赔付 ${seat.player.squidDebt}` : '本轮鱿鱼'"
                 aria-label="本轮鱿鱼">鱿鱼</span>
               <strong class="player-name">{{ seat.player.nickname }}</strong>
+              <span v-if="shot?.pair && shot.seats.get(seat.player.id)?.label" class="duel-hand">
+                {{ shot.seats.get(seat.player.id).label }}
+              </span>
               <span v-if="seat.player.status === 'FOLDED'" class="player-state">已弃牌</span>
-              <small v-if="duelSeats.has(seat.player.id)" class="player-stack duel-share"
-                :aria-label="(table.duel.complete ? '主池份额 ' : '主池胜率 ') + duelSeats.get(seat.player.id)">
-                {{ duelSeats.get(seat.player.id) }}
+              <small v-if="shot?.seats.get(seat.player.id)?.share" class="player-stack duel-share"
+                :aria-label="(table.duel.complete ? '主池份额 ' : '主池胜率 ') + shot.seats.get(seat.player.id).share">
+                {{ shot.seats.get(seat.player.id).share }}
               </small>
               <small v-else class="player-stack" :title="`比赛备用 ${seat.player.reserveChips} · 累计带入 ${seat.player.buyIn}`"><span aria-hidden="true">◉</span>{{ tournament?.places[seat.player.id] > 1 ? '第 ' + tournament.places[seat.player.id] + ' 名' : seat.player.chips }}</small>
             </div>
@@ -1158,10 +1236,12 @@ onBeforeUnmount(() => {
             :aria-label="`坐到座位 ${seat.actualSeat + 1}`"
             @click="emit('change-seat', seat.actualSeat)"><span aria-hidden="true">+</span> 空位</button>
         </div>
+        <HandPeek v-if="canPeek" :key="peekKey" ref="peek" :cards="me.cards" :face="face" @lift="liftCards" @seen="handSeen = true" />
       </div>
       </div>
     </section>
 
+    <div class="table-controls">
     <section v-if="betweenHands && me && (!tournament || verdict || place)" class="bankroll-bar">
       <button v-if="runs && settledPot != null" class="verdict" type="button" @click="reviewDialog.showModal()">
         <span class="verdict-name">跑两次<small v-if="ownPayout">你净 {{ ownPayout.net }}</small></span>
@@ -1206,7 +1286,8 @@ onBeforeUnmount(() => {
     <section class="control-panel" :class="{ 'turn-controls': myTurn, busy }" :aria-busy="busy">
       <div v-if="myTurn" class="turn-glance">
         <div class="turn-glance-cards" aria-label="你的手牌">
-          <PlayingCard v-for="(card, index) in me.cards" :key="index" :value="card" small />
+          <PlayingCard v-for="(card, index) in myCards" :key="index" :value="card" small />
+          <button v-if="canPeek" v-bind="peekInput">搓牌</button>
         </div>
         <div class="turn-amount turn-glance-stack"><small>筹码</small><strong>{{ me.chips }}</strong></div>
         <div class="turn-amount turn-pot"><small>底池</small><strong>{{ table.pot }}</strong></div>
@@ -1219,7 +1300,7 @@ onBeforeUnmount(() => {
           <strong>{{ actionClock.seconds || '…' }}</strong><small>{{ actionClock.seconds ? '秒' : '处理中' }}</small>
         </div>
       </div>
-      <EquityPanel v-if="table.duel" :key="table.activeRun" :duel="table.duel" :viewer="playerId"
+      <EquityPanel v-if="shot" :key="table.activeRun" :shot="shot" :duel="table.duel" :viewer="playerId"
         :street="riverStep === 'face' ? '转牌' : table.phaseLabel" :run="table.activeRun" :revealing="table.revealingOdds" />
       <div v-else-if="actingPlayer" class="status-copy waiting-turn">
         <strong class="acting-player" role="status"><b>{{ actingPlayer.nickname }}</b> 行动中</strong>
@@ -1252,15 +1333,15 @@ onBeforeUnmount(() => {
         :disabled="busy" @click="emit('choose-ai')">改玩 AI 私人桌</button>
       <div v-if="myTurn" :inert="!!riverStep" class="actions" @keydown.esc="customRaiseExpanded = false" :class="{ 'call-only': !customAvailable }" aria-label="牌局操作">
         <div class="time-track" :class="{ urgent: actionClock.urgent }" aria-hidden="true"><i :style="{ transform: 'scaleX(' + actionClock.progress + ')' }"></i></div>
-        <button class="danger action-fold" :class="{ recommended: advice?.recommendedAction === 'FOLD' }" :disabled="actionLocked" @click="act('FOLD')">弃牌</button>
-        <button v-if="callAmount === 0" class="action-call" :class="{ recommended: advice?.recommendedAction === 'CHECK' }" :disabled="actionLocked" @click="act('CHECK')">过牌</button>
-        <button v-else class="action-call" :class="{ recommended: ['CALL','ALL_IN'].includes(advice?.recommendedAction) }" :disabled="actionLocked" @click="act(callAmount >= me.chips ? 'ALL_IN' : 'CALL')">{{ callLabel }} {{ callCost }}</button>
+        <button class="danger action-fold" :class="{ recommended: tip?.recommendedAction === 'FOLD' }" :disabled="actionLocked" @click="act('FOLD')">弃牌</button>
+        <button v-if="callAmount === 0" class="action-call" :class="{ recommended: tip?.recommendedAction === 'CHECK' }" :disabled="actionLocked" @click="act('CHECK')">过牌</button>
+        <button v-else class="action-call" :class="{ recommended: ['CALL','ALL_IN'].includes(tip?.recommendedAction) }" :disabled="actionLocked" @click="act(callAmount >= me.chips ? 'ALL_IN' : 'CALL')">{{ callLabel }} {{ callCost }}</button>
         <div v-if="quickRaises.length && customAvailable" class="quick-raises" role="group" :aria-label="customRaiseExpanded ? '选择加注总额' : '快捷加注'">
           <button v-for="option in quickRaises" :key="option.amount" :class="{ recommended: option.label === '建议', selected: customRaiseExpanded && raiseTo === option.amount }" :aria-pressed="customRaiseExpanded ? raiseTo === option.amount : undefined"
             :disabled="actionLocked" @click="quickRaise(option, $event)">{{ option.label }} <strong>{{ option.amount }}</strong></button>
         </div>
         <button v-if="customAvailable" class="custom-raise-toggle action-raise" :disabled="actionLocked && !customRaiseExpanded" :aria-expanded="customRaiseExpanded" type="button" :class="{ active: customRaiseExpanded }" @click="toggleEditor">{{ customRaiseExpanded ? '返回' : '自定义加注' }}</button>
-        <button v-if="callAmount < me.chips && !customRaiseExpanded" class="all-in-button" :class="{ recommended: advice?.recommendedAction === 'ALL_IN' }" :disabled="actionLocked || !allInAllowed" @click="act('ALL_IN')">全押 {{ me.chips }}</button>
+        <button v-if="callAmount < me.chips && !customRaiseExpanded" class="all-in-button" :class="{ recommended: tip?.recommendedAction === 'ALL_IN' }" :disabled="actionLocked || !allInAllowed" @click="act('ALL_IN')">全押 {{ me.chips }}</button>
         <div v-if="customRaiseExpanded && customAvailable" class="raise-editor" :inert="actionLocked">
           <div class="raise-slider">
             <button type="button" aria-label="减少一个大盲" :disabled="raiseTo <= minRaiseTo" @click="stepRaise(-1)">−</button>
@@ -1288,12 +1369,13 @@ onBeforeUnmount(() => {
         <small>只有你点头后底牌才会公开，全桌可见</small>
       </div>
     </section>
+    </div>
     <TableSocial ref="social" :table="table" :player-id="playerId" :stage="tableStage" :connected="connected"
       :muted="muted" @react="onReaction" @speak="speak" @opened="soundPanelOpen = false; strategyExpanded = false"
       @send="(id, target) => emit('emote', id, target)" />
     <p v-if="!tournament" class="mvp-note">规则：2–9 人、盲注 {{ table.smallBlind }}/{{ table.bigBlind }}、带入 {{ table.minBuyIn }}–{{ table.maxBuyIn }}；支持补码、回收、全押、边池与断线身份恢复。</p>
 
-    <section v-if="table.privateTable && !tournament && !betweenHands && !table.duel" class="strategy-panel" :class="{ expanded: strategyExpanded }">
+    <section v-if="!unread && table.privateTable && !tournament && !betweenHands && !table.duel" class="strategy-panel" :class="{ expanded: strategyExpanded }">
       <header>
         <div><p class="eyebrow">{{ levels[table.aiProfile?.level] || '标准' }} AI · {{ styles[table.aiProfile?.style] || '均衡' }}</p><strong>胜率与近似 GTO 参考</strong></div>
         <div class="strategy-head-actions"><span>需要时再查看</span><button type="button" :aria-expanded="strategyExpanded" @click="strategyExpanded = !strategyExpanded">{{ strategyExpanded ? '收起' : '策略' }}</button></div>

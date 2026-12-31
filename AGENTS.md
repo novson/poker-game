@@ -60,7 +60,9 @@ frontend/                                Vue 3.5 + Vite 7
     components/
       PokerRoom.vue                      ：牌桌、行动条、计时圆环、筹码飞行、AI/语音
       ChipStack.vue                      面值筹码堆与紧凑下注筹码
+      HandPeek.vue / tableFeel.css       搓牌、皮革桌沿、行动和弃牌表现
       PlayingCard.vue / cardDepth.css     牌面、牌背、光影与河牌翻转
+      duelScene.css                      全押单挑特写、聚光和分池高亮
       EquityPanel.vue / RunBoards.vue    主池胜率、胜张与两次发牌的分轮展示
       TableMoment.vue / tableMoment.css  底池分档光效、结算庆祝与牌桌提示
       tableMotion.css / tableFinish.css  筹码轨迹、座位与结算布局
@@ -74,7 +76,9 @@ frontend/                                Vue 3.5 + Vite 7
                                         playersNeedingTopUp/topUpWaitPrompt/showdownHoldRemaining/
                                         canAutoStartNextHand（★ 所有牌桌判定都在这里，便于单测）
       chips.js                           topUpBounds/suggestedTopUp
-      cardMotion.js                      发牌、亮牌的平移、翻转与投影关键帧
+      duelScene.js                       从当轮公开牌面生成对决站位、牌型和最佳五张
+      handFeel.js                        牌角弯曲、动作判定、筹码分堆与落点
+      cardMotion.js / riverSurface.js    整叠翻牌、河牌曲面、投影与 WebGL 回退
       chipPile.js / tableMotion.js       面值拆分、逐街归池与派彩动效
       tableView.js                       seatsFromViewer（以自己座位为 12 点钟方向）
       wallet.js / aiProfile.js           钱包选择、奖金预览、AI 配置
@@ -84,7 +88,8 @@ frontend/                                Vue 3.5 + Vite 7
       roomLayout.js                      牌桌与座位的布局尺寸、可用空间缩放
       tableEffects.js                    boardMotion/turnClock/collectBetFlights/winningCardState
       cards.js                           displayRank（T → 10）
-      audio.js                           VOICE_EMOTES + WebAudio 背景音乐
+      audio.js / tableFoley.js           声音偏好、语音表情、背景音乐与牌桌拟音
+      feltLight.js                       根据当前公开画面定位桌布与桌沿高光
       account.js / session.js            localStorage 读写
     *.test.js                            Vitest 单测：services 同名 + 组件级
                                         （PokerRoom.test.js / .settlement.test.js / .reveal.test.js 等，
@@ -301,20 +306,36 @@ Jenkinsfile                              jdk17 / maven3 / node22，mvn verify �
 #### 升级版的立体发牌
 
 - `PokerRoom` 的升级版手牌、公共牌和跑两次的现场牌面使用 `PlayingCard` 的 spatial 模式。外层保留原牌位，内层将正反面分开。暗牌只创建牌背和投影，不能把点数、花色或未公开牌面放入 DOM。简洁版、复盘和行动栏仍用原牌面。
-- `tableMotion.js` 使用实际发牌位置和牌桌缩放比例，`cardMotion.js` 分别生成平移、转动和桌面投影。换手、断线和卸载沿用 reset 清理。遵循减少动态效果，重连、快进和暂停时不补播。
+- `tableMotion.js` 使用实际发牌位置和牌桌缩放比例，`cardMotion.js` 分别生成平移、转动和桌面投影。翻牌同时收到三张时，沿第二个牌位整体翻面再摊开，普通翻牌共 730 ms，全押发牌 440 ms，在胜率更新前结束。跑两次只处理当前行。换手、断线和卸载沿用 reset 清理。遵循减少动态效果，重连、快进和暂停时不补播。
 - 河牌时序仍由 `river.js` 控制，底池不足 40 BB 时跳过增强河牌动画。CSS 的 cover 阶段 1300 ms，face 落桌 480 ms，双牌面逐次揭晓。保留跳过按钮与原倒计时，不能提前显示牌面和赢家。检查 cardMotion.test.js、river.test.js 和 PokerRoom.test.js。
+- `riverSurface.js` 在空闲时准备一个 WebGL 画布，只覆盖正在翻转的河牌。曲面跟随 CSS 动画的 currentTime，cover 只上传本地牌背，face 才从已公开的牌面生成纹理。切换阶段、跳过或卸载时移除画布。设备资源不足、WebGL 不可用、丢失上下文或连续 4 帧间隔超过 50 ms 时沿用 CSS 动画，不重新计时。减少动态效果时不初始化。AA 被破与河牌逆转同时触发时共用提示。
 
-#### 朋友局全押对决
+#### 升级版的手动搓牌和行动反馈
+
+- 本机偏好 `poker.peek` 默认为 direct，只有升级版启用 hold 时才盖住本人的两处手牌。每手第一次看清两张前隐藏牌型、AI 胜率、策略和建议按钮。换桌、换人、换手或切换模式时重置。全押对决公开牌面和 SHOWDOWN 以当前可见快照为准。简洁版不受此偏好影响。
+- `HandPeek.vue` 只在本人有两张已知底牌且可操作手牌时挂载。按住约 630 ms 或上滑 70 px 可依次掀开两张牌。键盘支持空格或回车。离开页面、失焦、断线、换手和中断手势时收起。切勿持久化牌面或暂停行动计时。减少动态效果或画布不可用时，按住直接查看。搓牌声和短震动分别沿用牌桌音效和行动提示。
+- `tableFeel.css` 与本地 table-grain.svg 仅用于升级版。过牌双击提示避让牌位和底池，弃牌先合拢再以牌背离桌。动作只根据同一手前后状态判定，缺少上个行动人或存在跟注差额时不推断过牌。回归见 handFeel.test.js 和 PokerRoom.test.js。
+
+#### 升级版的桌面光影与拟音
+
+- `feltLight.js` 读取当前展示的牌桌。以椭圆桌布为坐标系，实测行动位、当前河牌或已公布的独赢座位。跑两次只照亮当前行，平分时光线回到桌心。位置仅在目标或布局变化时更新，使用 CSS 过渡。反光和阴影不接收点击。检查 feltLight.test.js。
+- `tableFoley.js` 使用本地 `assets/table-foley.mp3`。这是由原创拟音剪辑混合的单声道文件，9 段切点以秒计，改素材需同步 cuts。首次在升级版桌面交互后复用 AudioContext，按需加载并解码一次。加载期间或失败时不排队、不阻塞。使用独立增益节点，关闭背景音乐不影响拟音。
+- `poker.audio.table` 缺省沿用原 `poker.audio.effects` 偏好，未设置时默认开启。之后「牌桌音效」控制拟音和 200 BB 提示，「行动提示」单独控制倒计时和震动。音量为零、关闭音效、离桌或切后台需取消待播拟音。
+- `tableMotion.js` 只在公开状态发生变化时触发拟音。发底牌每轮至多 3 声，8 BB 起使用重筹码声，同一批弃牌、归池或同一时刻派彩各合并成一声。翻牌时省略同帧弃牌声。切换牌面、跳过、换手或断线时清理未播片段。简洁版、减少动态效果、暂停和快进不播放这些拟音。回归见 audio.test.js、tableFoley.test.js 和 PokerRoom.test.js。
+
+#### 全押对决与电影特写
 
 - 原河牌动画和全押对决各有 40 BB 门槛。普通进入河牌街看本手实时 pot，仍有下注时不展示对决胜率。朋友局全押对决要求同手进入 SHOWDOWN、至少一名争池者为 ALL_IN、没有行动人、行动截止时间或待决投票。只有服务端 runOutBoard 能写入 lastHand.runoutFrom（0、3、4），标明下注结束的街次。至少两名 contenders 均须在座、未弃牌且底牌完整公开。仅有大额下注、全押未跟或河牌圈正常摊牌均不满足。
 - 用 awards 中所有非 refund 的金额相加计算有效总底池，含边池。单牌面朋友局的 lastHand.pot 可能含返还，双牌面已扣返还，不能再减一次。仅显示主池理论份额，平分按人数分摊，奇数筹码、边池和实际派彩由服务端决定。筹码和上手复盘保持原始数据。
 - 从锁定街次开始，仅使用已亮出的争池者底牌和本轮可见公共牌，翻牌前固定 4000 次模拟，翻牌、转牌枚举剩余组合。转牌实际牌力落后者仅统计能独赢主池的胜张，单挑最多列三张候选，河牌翻开后才显示逆转。第二轮只额外排除第一轮已经亮出的非共用牌。不得以未来牌、烧牌或弃牌者底牌修正概率。牌面冲突或公开信息不全时取消对决。
+- 升级版朋友桌和 AI 桌复用 `river.js` 的对决窗口。`duelScene.js` 只接收当前展示的玩家、公共牌和 duel，不能从真实终局、下一轮或 winner 推断结果。单挑以本人为近端，旁观按原顺序。双方共用双色主池胜率条，按原顺序将首位百分比保留一位小数，另一方取补数，实际计算和派彩不变。三人及以上保留原座位。换街时保留上一条已公开的进度，不显示新胜率、牌型和胜张。
+- `duelScene.css` 在原座位上放大手牌。河牌正面开始翻入后的 160 ms 内仍使用转牌牌型，待 duel.complete 才显示结果。独赢高亮最佳五张，平分点亮所有分池者。跑两次只突出当前行。进入和退出时 `tableMotion.js` 清理未完成的动画。盖住河牌后 530 ms 播放一次合成的双心跳，复用 `tableFoley.js` 增益和取消逻辑，无额外音频请求。检查 duelScene.test.js、tableFoley.test.js、PokerRoom.test.js。
 - 不延长原 5 秒或 10 秒结果窗口。预计播完后不足 500 ms 则直接给结果。跳过、断线、切后台、换手、简洁版或减少动态效果均不补播。回归检查 equity.test.js、river.test.js、PokerRoom.test.js，覆盖 39.9 / 40 BB、未跟注返还、平分、多人、双牌面、翻面前隐藏胜率和下一手切换。
 
 #### 升级版的筹码堆
 
-- `chipPile.js` 用 1000、500、100、25、5、1 拆分整数金额。旧 `chipStacks` 的 BB 估算只控制底池换零密度，面值乘数量之和必须等于金额。底池至多 3 堆各 6 层，下注和移动中至多 1 堆 6 层。超出部分在同面值层的 count 中合并。主池和各边池聚焦时，筹码堆与数字共用 potAmount。
-- 升级版 2–9 人桌使用 `streetMovement`。handBet 增量和 streetBet 区分本街新下注与归池，最后一次跟注与换街同帧时合并归集。切街前读取原下注位置，SHOWDOWN 清除残留的本街标识，按 awards 各笔金额播放派彩或退回。重连、刷新、减少动态效果和快进不重播。旧版继续走 collectBetFlights。全部为前端展示，不能反写牌局或改变派彩。回归见 chipPile.test.js 和 PokerRoom.test.js。
+- `chipPile.js` 用 1000、500、100、25、5、1 拆分整数金额。旧 `chipStacks` 的 BB 估算只控制底池换零密度，面值乘数量之和必须等于金额。底池至多 3 堆各 6 层。座位前的静态下注和跟注推筹用 1 堆。加注尽量拆成 2–3 堆，间隔 38 ms。全押按层散开，至多 18 层，相邻层间隔 8 ms。常规归池、派彩等移动筹码不足 8 BB 用 1 堆，达到 8 BB 按底池规则拆分。超出部分在同面值层的 count 中合并。主池和各边池聚焦时，筹码堆与数字共用 potAmount。
+- 升级版 2–9 人桌使用 `streetMovement`。handBet 增量和 streetBet 区分本街新下注与归池，最后一次跟注与换街同帧时合并归集。切街前读取原下注位置，SHOWDOWN 清除残留的本街标识，按 awards 各笔金额播放派彩或退回。每笔只显示一次金额，落点优先选在座位旁，按牌面、姓名、底池和显示时间重叠的金额避让。跑两次时，同一人第二轮主池和第一轮边池相隔 170 ms，需在 400 ms 的标签显示期内分开落位。重连、刷新、减少动态效果和快进不重播。旧版继续走 collectBetFlights。全部为前端展示，不能反写牌局或改变派彩。回归见 chipPile.test.js 和 PokerRoom.test.js。
 
 ### 3.9 双钱包与 AI 锦标赛
 
@@ -1100,7 +1121,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/api/admin/settin
 任何来源的 `TableView`（REST 返回、STOMP 触发的刷新、乐观更新）都要经 `applyTable()` → `shouldApplyTable()` 版本比对，否则迟到的旧响应会**覆盖**新状态。
 
 ### 13.9 移动端座位是绝对定位在牌桌外侧的
-六人及以下的外侧座位会超出桌面轮廓。PokerRoom.vue 通过 ResizeObserver 读取 .table-stage 的 contentRect。最终生效的舞台内边距为 0，roomLayout.js 在紧凑布局预留 76px 横向空间。fitTableScene 先为手牌和座位留出布局尺寸，再按实际可用宽高缩放。软键盘挤压高度时保留滚动下限。旋转屏幕时 100dvh 可能晚于窗口边界更新，自己行动期间同时用窗口边界和 100dvh 限制房间高度。横屏宽度至少 520px 且高度不超过 540px 时，右侧留给自己的操作栏，舞台扣除同宽空间。手牌、筹码、底池、跟注和时间也在操作栏内显示。
+六人及以下的外侧座位会超出桌面轮廓。PokerRoom.vue 通过 ResizeObserver 读取 .table-stage 的 contentRect。最终生效的舞台内边距为 0，roomLayout.js 在紧凑布局预留 76px 横向空间。stageHeight 为常规行动栏预留 168px（宽度超过 1000px 时为 104px）和底部安全区，避免等待与行动切换时整桌跳动。fitTableScene 再按可用宽高缩放，展开加注器、筹码管理或内容超高时让出空间。软键盘挤压高度时保留滚动下限。旋转屏幕时 100dvh 可能晚于窗口边界更新，自己行动期间同时用窗口边界和 100dvh 限制房间高度。横屏宽度至少 520px 且高度不超过 540px 时，等待、行动和结算共用同宽的右侧栏，舞台始终扣除该宽度。手牌、筹码、底池、跟注和时间也在操作栏内显示。
 
 改动后在本地生产构建中验证 320/360/390/414 竖屏、568×320 与 844×390 横屏及桌面。普通与九人桌都要检查公共牌和手牌是否被遮挡，核对滑块、快捷金额、还可投入的筹码、全押二次确认与减少动态效果。真实接口测试仅使用隔离实例并遵守 §7.1。
 

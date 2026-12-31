@@ -1,0 +1,150 @@
+/* The visible seats and the physical board stay in the same Vue tree.
+   Use the entire scene (including its seat gutters) for the two close-ups. */
+.room-shell .table-stage:has(.duel-field .duel-live) {
+  background:radial-gradient(ellipse 60% 48% at 50% 52%,#163029,#040d11 88%,#02090b);
+}
+.duel-field {
+  position:relative; container:duel / size; isolation:isolate;
+  --near:#76f2d9; --far:#ffd186;
+}
+.room-shell .duel-field .poker-table.duel-pair { position:static; }
+.duel-field .duel-pair.poker-table::before,.duel-field .duel-pair.poker-table::after { display:none; }
+.room-shell .duel-field .duel-live.river-focus .board { animation:none; background:none; }
+.duel-field .duel-pair .felt-copy { background:none; }
+.duel-live .rail-skin,.duel-live .heat-ring { opacity:.68; }
+.duel-lighting {
+  position:absolute; inset:0; z-index:1; overflow:hidden; pointer-events:none;
+  background:radial-gradient(ellipse closest-side,#03110f00,#02090d8c);
+  mask-image:radial-gradient(ellipse 50% 50%,black 62%,transparent 100%);
+}
+.duel-lighting i {
+  position:absolute; width:100%; height:68%; top:-14%; left:0;
+  background:
+    radial-gradient(ellipse 36% 13% at 50% 40%,#ffffe14a,transparent),
+    conic-gradient(from 150deg at 50% 0%,transparent,#ed9b3230 14deg,#ffde9a40 30deg,#ffb63717 47deg,transparent 60deg);
+  transform-origin:top center; mask-image:linear-gradient(black 42%,transparent 98%);
+}
+.duel-lighting i + i {
+  top:auto; bottom:-14%; scale:1 -1; transform-origin:center;
+  background:
+    radial-gradient(ellipse 36% 13% at 50% 40%,#d8fff63d,transparent),
+    conic-gradient(from 150deg at 50% 0%,transparent,#3cf9cd18 13deg,#5affd63b 30deg,#26dfcc21 49deg,transparent 60deg);
+}
+.duel-live:not(.duel-pair) .duel-lighting { opacity:.62; }
+.duel-live .seat:not([data-duelist]) { opacity:.22; transition:opacity .25s; }
+.duel-pair .seat:not([data-duelist]) { visibility:hidden; }
+.duel-live .seat[data-duelist] { --accent:var(--far); }
+.duel-live .seat[data-duelist=near],.duel-live .mine[data-duelist=field] { --accent:var(--near); }
+.duel-live .seat[data-duelist=field] .player-chip { border-color:var(--accent); }
+.room-shell .duel-field .duel-pair .seat[data-duelist] {
+  --card-w:clamp(39px,min(15.5cqw,11.8cqh),70px);
+  left:50%; top:83%; right:auto; bottom:auto; transform:translate(-50%,-50%);
+  width:max-content; min-height:0; gap:14px; display:flex; align-items:center;
+}
+.room-shell .duel-field .duel-pair .seat[data-duelist=far] { top:17%; flex-direction:row-reverse; }
+.room-shell .duel-field .duel-pair .seat[data-duelist] .hole-cards {
+  gap:4px; margin:0; min-height:0; isolation:isolate;
+}
+.duel-pair .hole-cards::before {
+  content:''; position:absolute; inset:2% -28% -15%; z-index:-1; pointer-events:none;
+  background:radial-gradient(ellipse closest-side,color-mix(in srgb,var(--accent) 45%,transparent),transparent);
+}
+.room-shell .duel-field .duel-pair .seat[data-duelist] .hole-cards .playing-card.small {
+  width:var(--card-w); padding:3px; border-radius:10% / 7%; transform-origin:50% 86%;
+  --card-rest-transform:rotate(-8deg) translateX(2px);
+}
+.room-shell .duel-field .duel-pair .seat[data-duelist] .hole-cards .playing-card.small:nth-child(2) {
+  --card-rest-transform:rotate(7deg) translateX(-2px);
+}
+.room-shell .duel-field .duel-pair .seat[data-duelist] .player-chip {
+  --portrait:30px; width:clamp(132px,38cqw,174px); min-height:72px;
+  display:grid; align-content:center; align-items:center; justify-items:start; grid-template-columns:minmax(0,1fr);
+  padding:7px 8px 7px 44px; gap:2px; text-align:left; border-radius:5px 15px;
+  background:linear-gradient(105deg,color-mix(in srgb,var(--accent) 12%,#061418),#071214e8);
+  border:1px solid color-mix(in srgb,var(--accent) 44%,transparent);
+  box-shadow:0 8px 19px #0007,inset 0 1px #fff2;
+}
+.room-shell .duel-field .duel-pair .seat[data-duelist] .seat-avatar { left:7px; border-color:var(--accent); }
+.room-shell .duel-field .duel-pair .seat .player-name {
+  width:100%; font:700 14px/1.3 var(--font-ui); color:#fff;
+}
+.room-shell .duel-field .duel-pair .seat .player-stack.duel-share {
+  font:800 clamp(20px,5.6cqw,27px)/1 var(--font-numeric); color:var(--accent); letter-spacing:-.035em;
+}
+.duel-hand {
+  display:block; font:600 11px/1.25 var(--font-ui); max-width:100%; color:var(--accent);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.room-shell .duel-pair .seat[data-duelist] .player-chip :is(.seat-positions,.ai-badge,.squid-marker-badge,.squid-id-badge,.player-stack:not(.duel-share)),
+.room-shell .duel-pair .seat[data-duelist] .player-chip::before { display:none; }
+.duel-pair .board .river-skip {
+  left:7%; min-height:28px; padding:4px 7px; font-size:11px; color:#e5ece5;
+  background:#0715109e; border-color:#c5dece55;
+}
+.duel-mark {
+  position:absolute; left:50%; bottom:calc(100% + 11px); transform:translateX(-50%);
+  font:italic 800 clamp(16px,4.4cqw,24px)/1 Georgia,serif; letter-spacing:.13em;
+  white-space:nowrap; color:#ffe3a1; text-shadow:0 1px #7e5022,0 0 16px #ffbc5270;
+}
+.duel-mark::before,.duel-mark::after {
+  content:''; position:absolute; inset:50% 109% auto auto; height:1px; width:28%;
+  background:linear-gradient(90deg,transparent,#ffd890);
+}
+.duel-mark::after { left:107%; right:auto; scale:-1 1; }
+@media (prefers-reduced-motion:no-preference) {
+  .duel-mark { animation:duel-title .48s cubic-bezier(.16,.79,.27,1) both; }
+}
+@keyframes duel-title { from { opacity:0; scale:1.4; letter-spacing:.32em; } }
+.duel-pair .board .river-skip::after { inset:-8px; }
+.duel-pair .board .community-cards { gap:5px; }
+.room-shell .duel-field .duel-pair .board .community-cards > :is(.playing-card,.empty-card) {
+  width:min(12.2cqw,10cqh,67px);
+}
+.duel-field .duel-pair.river-focus .board .community-cards > .spatial:not(.river-cover,.river-face) {
+  filter:brightness(.81); translate:-27% 0; scale:.95;
+}
+.duel-field .duel-pair.river-focus .community-cards .spatial:is(.river-cover,.river-face) {
+  --focus:1.64; --lift:-18%; --drift:5%;
+}
+.duel-field .duel-live[data-finish] .board .community-cards > .spatial.highlighted { filter:none; }
+.duel-field .duel-live .duel-takes .player-chip {
+  outline:2px solid var(--accent); outline-offset:2px;
+}
+.duel-field .duel-live[data-finish] .seat[data-duelist]:not(.duel-takes) { filter:brightness(.6); }
+.duel-field .duel-live[data-finish] .seat[data-duelist] { transition:filter .18s; }
+.duel-burst,.duel-pulse {
+  position:absolute; inset:0; opacity:0;
+  background:radial-gradient(ellipse 54% 30% at 50% 48%,#fff0ad69,#ffd9812b 45%,transparent);
+}
+.duel-pulse { background:radial-gradient(ellipse closest-side at 79% 48%,#ffd68190,transparent); }
+[data-finish=split] .duel-burst { background:radial-gradient(ellipse closest-side,#cefffa6b,transparent); }
+@container duel (aspect-ratio > 1.35) {
+  .room-shell .duel-field .duel-pair .seat:is([data-duelist=near],[data-duelist=far]) {
+    left:15%; top:50%; flex-direction:column; gap:18px;
+  }
+  .room-shell .duel-field .duel-pair .seat[data-duelist=far] { left:85%; }
+  .duel-pair .duel-lighting i { inset:0; width:100%; height:100%; mask-image:none;
+    background:radial-gradient(ellipse 38% 47% at 81% 50%,#ffc17369,transparent); }
+  .duel-pair .duel-lighting i + i { background:radial-gradient(ellipse 38% 47% at 19% 50%,#62ffdb5e,transparent); }
+  .room-shell .duel-field .duel-pair .board .community-cards > :is(.playing-card,.empty-card) { width:min(6.75cqw,62px); }
+}
+@container duel (height < 435px) and (aspect-ratio <= 1.35) {
+  .room-shell .duel-field .duel-pair .seat[data-duelist] { top:86%; }
+  .room-shell .duel-field .duel-pair .seat[data-duelist=far] { top:14%; }
+  .room-shell .duel-field .duel-pair .seat[data-duelist] .player-chip { min-height:65px; padding-block:4px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .duel-field .duel-lighting { animation:iris-in .38s ease-out both; }
+  .duel-live .duel-burst { animation:duel-flare .31s ease-out; }
+  .duel-live[data-finish=comeback] .duel-burst { animation-name:duel-break; }
+  .duel-field .duel-pulse { animation:duel-beat 1.3s linear; }
+  .duel-live .duel-takes .hole-cards { animation:duel-lift-hand .29s ease-out both; }
+  .duel-pair .board .community-cards { transition:scale .5s cubic-bezier(.2,.62,.23,1); }
+  .duel-pair.river-focus .board .community-cards { scale:1.05; }
+  .duel-pair .duel-hand { animation:iris-in .2s ease-out; }
+}
+@keyframes iris-in { from { opacity:0; } }
+@keyframes duel-lift-hand { 45% { scale:1.09; } to { scale:1.04; } }
+@keyframes duel-beat { 0%,38%,54%,68%,100% { opacity:0; } 43%,60% { opacity:.82; } }
+@keyframes duel-flare { 0% { opacity:0;scale:.68; } 29% { opacity:1; } 100% { opacity:0; scale:1.42; } }
+@keyframes duel-break { 0% { opacity:0;scale:.42; } 25% { opacity:1; } 100% { opacity:0; scale:1.8; } }
